@@ -90,18 +90,28 @@ const tasks: NonNullable<ModelAdapter["tasks"]> = {
         }
         let previousText: string | undefined;
         for (;;) {
-            signal?.throwIfAborted();
             assertModelTaskTarget(snapshot, taskId, target);
             if (snapshot.text !== undefined && snapshot.text !== previousText) {
                 previousText = snapshot.text;
                 onText?.(snapshot.text, snapshot);
             }
+            // 先认 completed：waitForChange 返回时 signal 可能已 abort，不能丢掉已完成的结果。
             if (snapshot.status === "completed") return snapshot;
             if (snapshot.status !== "running") {
                 if (snapshot.status === "failed" || snapshot.status === "interrupted" || snapshot.status === "cancelled") onTerminalFailure?.(snapshot);
                 throw new ModelExecutionError(snapshot.code!, snapshot.message);
             }
-            snapshot = await waitForChange(snapshot, signal);
+            signal?.throwIfAborted();
+            try {
+                snapshot = await waitForChange(snapshot, signal);
+            } catch (error) {
+                if (!signal?.aborted) throw error;
+                // 取消与完成竞态：再读一次，已完成则照常交付结果，让画布回写节点。
+                snapshot = await tasks.read(taskId);
+                assertModelTaskTarget(snapshot, taskId, target);
+                if (snapshot.status === "completed") return snapshot;
+                throw error;
+            }
         }
     },
     async cancel(taskId, target, signal) {

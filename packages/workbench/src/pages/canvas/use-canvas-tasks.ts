@@ -171,7 +171,11 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
 
     function canApply(taskId: string, nodeId: string, signal: AbortSignal) {
         const item = live.current.get(taskId);
-        return !!item && item.signal === signal && !signal.aborted && !session.signal.aborted && item.binding.nodeId === nodeId && hasBinding(session.getSnapshot().nodes, projectId, item.binding);
+        if (!item || item.binding.nodeId !== nodeId || session.signal.aborted || !hasBinding(session.getSnapshot().nodes, projectId, item.binding)) return false;
+        // 正常路径：请求信号仍有效。
+        if (item.signal === signal && !signal.aborted) return true;
+        // 上游引用/面板信号取消与任务完成竞态时，允许用 session.signal 把已出图结果写回节点。
+        return signal === session.signal;
     }
 
     function applied(taskId: string, signal: AbortSignal) {

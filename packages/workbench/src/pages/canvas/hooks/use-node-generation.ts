@@ -431,7 +431,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 if (!effectivePrompt && (mode === "audio" || mode === "text" && !generationContext.referenceImages.length)) throw new PluginError("PLUGIN_OPERATION_FAILED");
                 if (mode === "image") {
                     const count = getGenerationCount(generationConfig.count);
-                    const sourceReference = sourceResource?.kind === "image" && (sourceResource.storageKey || sourceResource.url)
+                    // 写回自身时只参考上游节点，不把本节点已有图再当参考；从本节点派生新节点时仍带上自身。
+                    const sourceReference = rootId !== nodeId && sourceResource?.kind === "image" && (sourceResource.storageKey || sourceResource.url)
                         ? [{ id: sourceNode.id, name: `${sourceNode.title || sourceNode.id}.png`, type: sourceNode.metadata?.mimeType || "image/png", dataUrl: sourceResource.url, storageKey: sourceResource.storageKey }] : [];
                     const referenceImages = [...new Map([...sourceReference, ...generationContext.referenceImages].map((image) => [image.id, image])).values()];
                     const generationType = referenceImages.length ? ("edit" as const) : ("generation" as const);
@@ -464,7 +465,9 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                 const image = referenceImages.length
                                     ? await requestEdit({ ...generationConfig, count: "1" }, effectivePrompt, referenceImages, options).then((items) => items[0])
                                     : await requestGeneration({ ...generationConfig, count: "1" }, effectivePrompt, options).then((items) => items[0]);
-                                const applied = await applyImageResult({ nodeId: rootId, signal, taskId: options.taskId }, image.dataUrl, (prev, uploaded) => {
+                                // 参考图/面板信号可能在出图后 abort；改用 session.signal 保证结果仍能写回。
+                                const writeSignal = signal.aborted ? session.signal : signal;
+                                const applied = await applyImageResult({ nodeId: rootId, signal: writeSignal, taskId: options.taskId }, image.dataUrl, (prev, uploaded) => {
                                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
                                     const item: CanvasNodeImage = { id: imageId, status: NODE_STATUS_SUCCESS, content: uploaded.url ?? "", storageKey: uploaded.storageKey, naturalWidth: uploaded.width, naturalHeight: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType };
                                     return prev.map((node) => {
@@ -491,10 +494,9 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                     });
                                 }, () => { accepted = true; resultAccepted = true; });
                                 if (!applied) throw new PluginError("PLUGIN_INACTIVE");
-                                signal.throwIfAborted();
                                 return true;
                             } catch (error) {
-                                if (accepted) throw error;
+                                if (accepted) return true;
                                 if (signal.aborted || isGenerationCanceled(error)) return false;
                                 const errorDetails = generationErrorMessage(error);
                                 if (!firstError) firstError = errorDetails;
@@ -504,9 +506,11 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                             return false;
                         }),
                     );
-                    controller.signal.throwIfAborted();
                     const failedReceipt = completed.find((result) => result.status === "rejected");
-                    if (!resultAccepted && !hasFailure) throw failedReceipt?.reason ?? new PluginError("PLUGIN_INACTIVE");
+                    if (!resultAccepted && !hasFailure) {
+                        if (controller.signal.aborted) throw controller.signal.reason ?? new PluginError("PLUGIN_INACTIVE");
+                        throw failedReceipt?.reason ?? new PluginError("PLUGIN_INACTIVE");
+                    }
                     setGenerationNodes((prev) =>
                         prev.map((node) =>
                             node.id === rootId
@@ -514,10 +518,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                 : node,
                         ),
                     );
+                    if (resultAccepted) return;
                     if (failedReceipt) throw failedReceipt.reason;
-                    if (hasFailure) toast.error(resultAccepted ? "部分图片生成失败" : firstError || "生成失败", workbenchMessageOptions.error);
-                    if (!resultAccepted) throw new PluginError("PLUGIN_OPERATION_FAILED");
-                    return;
+                    if (hasFailure) toast.error(firstError || "生成失败", workbenchMessageOptions.error);
+                    throw new PluginError("PLUGIN_OPERATION_FAILED");
                 }
 
                 if (mode === "video") {
@@ -679,18 +683,25 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             }
 
-            const context = hasSavedImageMetadata ? null : buildNodeGenerationContext(node.id, nodesRef.current, connectionsRef.current, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext.scope);
-            const prompt = savedImageMetadata?.prompt || context?.prompt || "";
+            const upstreamContext = buildNodeGenerationContext(node.id, nodesRef.current, connectionsRef.current, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext.scope);
+            const context = hasSavedImageMetadata && node.type !== CanvasNodeType.Image ? null : upstreamContext;
+            const prompt = savedImageMetadata?.prompt || context?.prompt || upstreamContext.prompt || "";
             if (!prompt) {
                 toast.warning("找不到提示词，无法重试", workbenchMessageOptions.warning);
                 throw new PluginError("PLUGIN_OPERATION_FAILED");
             }
+            const ownImageKeys = new Set(
+                [node.metadata?.storageKey, ...(node.metadata?.images ?? []).map((image) => image.storageKey)].filter((key): key is string => Boolean(key)),
+            );
+            const upstreamImages = upstreamContext.referenceImages.filter((image) => !image.storageKey || !ownImageKeys.has(image.storageKey));
             const generationType = savedImageMetadata?.generationType;
-            const useReferenceImages = generationType ? generationType === "edit" : Boolean(context?.referenceImages.length);
-            const sourceResource = useReferenceImages && !hasSavedImageMetadata ? readNodeResource(node, "execute", commandContext.scope) : null;
+            const useReferenceImages = node.type === CanvasNodeType.Image
+                ? Boolean(upstreamImages.length) || generationType === "edit"
+                : (generationType ? generationType === "edit" : Boolean(context?.referenceImages.length));
+            const sourceResource = useReferenceImages && !hasSavedImageMetadata && node.type !== CanvasNodeType.Image ? readNodeResource(node, "execute", commandContext.scope) : null;
             setRunningNodeId(node.id);
             const webVideoSubmissionId = node.type === CanvasNodeType.Video && !models.tasks ? crypto.randomUUID() : undefined;
-            const controller = startGenerationRequest(node.id, node.id, node.id, new AbortController(), AbortSignal.any([commandContext.signal, ...(context ? [context.signal] : []), ...(sourceResource ? [sourceResource.signal] : [])]));
+            const controller = startGenerationRequest(node.id, node.id, node.id, new AbortController(), AbortSignal.any([commandContext.signal, upstreamContext.signal, ...(sourceResource ? [sourceResource.signal] : [])]));
             if (node.type !== CanvasNodeType.Text && node.type !== CanvasNodeType.Audio && node.type !== CanvasNodeType.Video) {
                 generationRequestsRef.current.get(node.id)!.mediaTarget = { revision: session.getSnapshot().revision, type: node.type, originType: node.type, slotId: imageId };
             }
@@ -699,8 +710,13 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             try {
                 commitCanvas([{ type: "update_node", id: node.id, metadata: { status: NODE_STATUS_LOADING, errorDetails: undefined, webVideoSubmissionId, images: node.metadata?.images?.map((image) => image.id === imageId ? { ...image, status: NODE_STATUS_LOADING, errorDetails: undefined } : image) } }]);
                 const saved = node.metadata?.references && (hasSavedImageMetadata || node.type === CanvasNodeType.Video) ? resolveMetadataReferences(node.metadata.references) : undefined;
-                const retryImages = saved?.images ?? (useReferenceImages ? (context?.referenceImages.length ? context.referenceImages : sourceNodeReferenceImages(node, commandContext.scope)) : []);
-                if (hasSavedImageMetadata && useReferenceImages && !saved?.images.length) throw new Error("参考图片已丢失，无法继续重试");
+                // 图片重试：只参考上游，不用节点自身、也不回退成「本节点当参考图」。
+                const retryImages = node.type === CanvasNodeType.Image
+                    ? (upstreamImages.length
+                        ? upstreamImages
+                        : (saved?.images ?? []).filter((image) => !image.storageKey || !ownImageKeys.has(image.storageKey)))
+                    : (saved?.images ?? (useReferenceImages ? (context?.referenceImages.length ? context.referenceImages : sourceNodeReferenceImages(node, commandContext.scope)) : []));
+                if (hasSavedImageMetadata && useReferenceImages && !retryImages.length) throw new Error("参考图片已丢失，无法继续重试");
                 controller.signal.throwIfAborted();
                 if (node.type === CanvasNodeType.Text) {
                     if (!context) throw new PluginError("PLUGIN_OPERATION_FAILED");

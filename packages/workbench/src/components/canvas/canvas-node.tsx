@@ -289,7 +289,14 @@ export const CanvasNode = React.memo(function CanvasNode({
                 className="relative h-full w-full overflow-visible rounded-3xl border-2"
                 style={{
                     background,
-                    borderColor: isGroup ? (isGroupDropTarget || isActive ? selectionColor : theme.node.stroke) : isActive ? selectionColor : isRelated ? theme.node.muted : appearance.border === "none" ? "transparent" : theme.node.stroke,
+                    // 默认描边用文字色 50% 透明度，避免图片/视频节点几乎看不出边框
+                    borderColor: isGroup
+                        ? (isGroupDropTarget || isActive ? selectionColor : `color-mix(in srgb, ${theme.node.text} 50%, transparent)`)
+                        : isActive
+                            ? selectionColor
+                            : isRelated
+                                ? theme.node.muted
+                                : `color-mix(in srgb, ${theme.node.text} 50%, transparent)`,
                     borderStyle: isGroup ? "dashed" : "solid",
                     boxShadow: isGroupDropTarget ? `0 0 0 2px color-mix(in srgb, ${selectionColor} 40%, transparent), inset 0 0 0 999px color-mix(in srgb, ${selectionColor} 6%, transparent)` : isActive ? `0 0 0 1px color-mix(in srgb, ${selectionColor} 33%, transparent)` : isRelated ? `0 0 0 1px color-mix(in srgb, ${theme.node.muted} 33%, transparent), 0 18px 48px rgba(0,0,0,.14)` : undefined,
                 }}
