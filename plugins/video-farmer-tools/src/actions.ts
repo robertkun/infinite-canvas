@@ -1,5 +1,5 @@
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
-import { BRIDGE, fetchResultBlob, nanoid, pollJob, putImageAsset, putMediaAsset, startJob, type JobSegment, type JobStatus } from "./bridge";
+import { BRIDGE, bridgeLog, fetchJob, fetchResultBlob, findLatestJob, nanoid, pollJob, putImageAsset, putMediaAsset, startJob, type JobSegment, type JobStatus } from "./bridge";
 import { fitSize, captureVideoFrame, findNodeVideo, imageNodeMetadata, placeRight } from "./canvas-utils";
 import { logError } from "./log";
 import { toast } from "./toast";
@@ -49,12 +49,19 @@ async function runBridgeAction(ctx: CanvasNodeContext, action: string, params: R
   });
 }
 
-export async function attachTextResult(ctx: CanvasNodeContext, job: JobStatus, title: string, existingId?: string) {
+export async function attachTextResult(
+  ctx: CanvasNodeContext,
+  job: JobStatus,
+  title: string,
+  existingId?: string,
+  jobTag = "",
+) {
   const text = String(job.result_text || "").trim() || "（无内容）";
   const height = Math.min(720, 240 + Math.ceil(text.length / 40) * 18);
+  const tag = jobTag ? { vfJobId: jobTag } : {};
   if (existingId) {
     await ctx.transact([
-      { type: "update_node", id: existingId, patch: { height, title }, metadata: { content: text, status: "success", fontSize: 13 } },
+      { type: "update_node", id: existingId, patch: { height, title }, metadata: { content: text, status: "success", fontSize: 13, ...tag } },
     ]);
     toast("全片拆解已写入画布", "success");
     return existingId;
@@ -71,7 +78,7 @@ export async function attachTextResult(ctx: CanvasNodeContext, job: JobStatus, t
         position: { x: size.x, y: size.y },
         width: size.width,
         height: size.height,
-        metadata: { content: text, status: "success", fontSize: 13 },
+        metadata: { content: text, status: "success", fontSize: 13, ...tag },
       },
     },
     { type: "connect_nodes", connection: { id: `conn-${nanoid(8)}`, fromNodeId: ctx.node.id, toNodeId: id } },
@@ -196,7 +203,12 @@ export function parseAssetsFromText(text: string): CastAsset[] {
 }
 
 /** 把全片拆解里的角色 / 场景资产铺成卡片并建组。 */
-export async function attachCastSceneGroup(ctx: CanvasNodeContext, job: JobStatus, decomposeNodeId: string) {
+export async function attachCastSceneGroup(
+  ctx: CanvasNodeContext,
+  job: JobStatus,
+  decomposeNodeId: string,
+  jobTag = "",
+) {
   const fromJob = Array.isArray(job.result_assets) && job.result_assets.length > 0;
   const assets = normalizeAssets(fromJob ? job.result_assets : parseAssetsFromText(job.result_text || "")).slice(0, 12);
   if (!assets.length) {
@@ -236,7 +248,7 @@ export async function attachCastSceneGroup(ctx: CanvasNodeContext, job: JobStatu
           position,
           width: fitted.width,
           height: fitted.height,
-          metadata: imageNodeMetadata(stored, { prompt: asset.prompt || title }),
+          metadata: imageNodeMetadata(stored, { prompt: asset.prompt || title, ...(jobTag ? { vfJobId: jobTag } : {}) }),
         };
       } catch (error) {
         logError("关键帧上传失败", error, { title, frame_path: asset.frame_path, index });
@@ -251,7 +263,12 @@ export async function attachCastSceneGroup(ctx: CanvasNodeContext, job: JobStatu
         position,
         width: cardW,
         height: 200,
-        metadata: { content: `${title}${timeLabel}\n\n${asset.prompt || asset.name}`, status: "success", fontSize: 13 },
+        metadata: {
+          content: `${title}${timeLabel}\n\n${asset.prompt || asset.name}`,
+          status: "success",
+          fontSize: 13,
+          ...(jobTag ? { vfJobId: jobTag } : {}),
+        },
       };
     }
 
@@ -304,7 +321,13 @@ export function normalizeSegments(raw: unknown): JobSegment[] {
  * 深度拆解的分段结果：每个片段铺成一个「分组」，组里四张卡——
  * 片段提示词、关键帧图、片段视频、分镜提示词。按时间从上往下排，方便对照原片。
  */
-export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus, decomposeNodeId: string) {
+export async function attachSegmentGroups(
+  ctx: CanvasNodeContext,
+  job: JobStatus,
+  decomposeNodeId: string,
+  skipIndexes: Set<number> = new Set(),
+  jobTag = "",
+) {
   const segments = normalizeSegments(job.result_segments);
   if (!segments.length) return;
   const origin = ctx.getNode?.(decomposeNodeId) || ctx.node;
@@ -320,6 +343,7 @@ export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus
 
   let made = 0;
   for (const [row, seg] of segments.entries()) {
+    if (skipIndexes.has(seg.index)) continue;
     const y = baseY + row * rowH;
     const memberIds: string[] = [];
     const stamp = `${Date.now()}-${nanoid(5)}-${seg.index}`;
@@ -327,6 +351,7 @@ export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus
     const promptText = seg.prompt || `片段${seg.index}：${seg.start.toFixed(1)}–${seg.end.toFixed(1)}s（提示词生成失败，可点工具栏重跑）`;
     const promptId = `seg-prompt-${stamp}`;
     const promptH = Math.min(620, 180 + Math.ceil(promptText.length / 34) * 17);
+    const tag = jobTag ? { vfJobId: jobTag } : {};
     const promptNode = {
       id: promptId,
       type: "text",
@@ -334,7 +359,7 @@ export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus
       position: { x: baseX, y },
       width: promptW,
       height: promptH,
-      metadata: { content: promptText, status: "success", fontSize: 13 },
+      metadata: { content: promptText, status: "success", fontSize: 13, ...tag },
     };
 
     const cards: Array<Record<string, unknown>> = [promptNode];
@@ -352,7 +377,7 @@ export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus
           position: { x, y },
           width: fitted.width,
           height: fitted.height,
-          metadata: imageNodeMetadata(stored, { prompt: promptText }),
+          metadata: imageNodeMetadata(stored, { prompt: promptText, ...tag }),
         });
         x += fitted.width + cardGap;
       } catch (error) {
@@ -379,6 +404,7 @@ export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus
             bytes: typed.size,
             naturalWidth: naturalW,
             naturalHeight: naturalH,
+            ...tag,
           },
         });
         x += media.width + cardGap;
@@ -396,7 +422,7 @@ export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus
       position: { x, y },
       width: promptW,
       height: shotH,
-      metadata: { content: shotText, status: "success", fontSize: 13 },
+      metadata: { content: shotText, status: "success", fontSize: 13, ...tag },
     });
 
     try {
@@ -425,17 +451,210 @@ export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus
     }
     made += 1;
   }
-  toast(`已生成 ${made} 个片段分组（每组：提示词 / 关键帧 / 视频 / 分镜）`, "success");
+  if (made > 0) toast(`已生成 ${made} 个片段分组（每组：提示词 / 关键帧 / 视频 / 分镜）`, "success");
+  else toast("片段分组画布上已经有了，没有重复生成", "info");
 }
 
-export async function deepDecompose(ctx: CanvasNodeContext) {
-  const loadingId = await createLoadingTextNode(ctx, "全片拆解");
-  toast("全片拆解已开始：右侧会出现「进行中」节点（通常 1～5 分钟）");
+const DECOMPOSE_TITLE = /全片拆解|深度拆解/;
+
+/**
+ * 挂在视频节点下游、标题像拆解结果的文本卡（进行中 / 已完成 / 失败都算）。
+ * 连在下游或带着本节点 job 标记的才算这条视频的，别接错到别的视频上。
+ */
+function findDecomposeTextNode(
+  ctx: CanvasNodeContext,
+  knownJobIds: string[] = [],
+): { id: string; status: string; jobId: string } | null {
+  const shape = (item: any) => ({
+    id: String(item.id),
+    status: String((item.metadata as any)?.status || ""),
+    jobId: String((item.metadata as any)?.vfJobId || ""),
+  });
   try {
-    const path = await ensureSourcePath(ctx);
-    const started = await startJob({ action: "deep_decompose", path, title: ctx.node.title || "", params: {} });
+    const isDecomposeText = (item: any) => item.type === "text" && DECOMPOSE_TITLE.test(String(item.title || ""));
+    // 先只看这条视频的下游，避免画布上多条视频时接到别人的拆解卡上
+    const downstream = (typeof ctx.getDownstream === "function" ? ctx.getDownstream() : []).filter(isDecomposeText);
+    if (downstream.length) {
+      // 优先接上「进行中」那张；没有就取最后创建的（重新生成会保留旧卡，最新那张才是本次的）
+      const hit =
+        [...downstream].reverse().find((item) => (item.metadata as any)?.status === "loading") ||
+        downstream[downstream.length - 1]!;
+      return shape(hit);
+    }
+    // 下游没连上的：只认带着本节点 job 标记的那张，别动别的视频的卡
+    const tagged = knownJobIds.filter(Boolean).length
+      ? (typeof ctx.getNodes === "function" ? ctx.getNodes() : []).filter(
+          (item) => isDecomposeText(item) && knownJobIds.includes(String((item.metadata as any)?.vfJobId || "")),
+        )
+      : [];
+    if (!tagged.length) return null;
+    const hit =
+      [...tagged].reverse().find((item) => (item.metadata as any)?.status === "loading") || tagged[tagged.length - 1]!;
+    return shape(hit);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 画布上已经铺过的部分。刷新重连时只补缺的那几块，
+ * 不然角色卡和片段分组会整组再生成一份，用户得手动删两遍。
+ *
+ * 按 metadata.vfJobId 认领：片段卡片没有连到视频节点上，getDownstream() 看不到它们，
+ * 靠 job id 才分得清「这些是本次拆解的」和「别的视频的」。
+ */
+function canvasArtifacts(
+  ctx: CanvasNodeContext,
+  jobId: string,
+): { cast: boolean; segments: Set<number> } {
+  const segments = new Set<number>();
+  let cast = false;
+  let nodes: readonly any[] = [];
+  try {
+    nodes = typeof ctx.getNodes === "function" ? ctx.getNodes() : [];
+  } catch {
+    return { cast: false, segments };
+  }
+  const key = String(jobId || "").trim();
+  const tagOf = (node: any) => String((node?.metadata as any)?.vfJobId || "").trim();
+  // 整张画布一张带标记的卡都没有：是打标记之前铺的老画布，按标题认，免得整组再来一遍。
+  // 只要画布上有标记，说明是新画布，没标记的一律不算（可能是别的视频的旧片段）。
+  const legacy = !nodes.some((node) => tagOf(node));
+  for (const node of nodes) {
+    const tag = tagOf(node);
+    if (!tag && !legacy) continue;
+    if (tag && tag !== key) continue;
+    if (String(node?.id || "").startsWith("cast-")) cast = true;
+    const hit = String(node?.title || "").match(/^(?:片段|镜)(\d+)/);
+    if (hit) segments.add(Number(hit[1]));
+  }
+  return { cast, segments };
+}
+
+function describeJobTime(job: JobStatus): string {
+  const stamp = Number((job as any).updated_at || (job as any).created_at || 0);
+  if (!Number.isFinite(stamp) || stamp <= 0) return "上次";
+  const date = new Date(stamp * 1000);
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function jobHasResult(job: JobStatus | null): job is JobStatus {
+  return Boolean(
+    job &&
+      job.status === "ready" &&
+      (job.result_text || (Array.isArray(job.result_segments) && job.result_segments.length > 0)),
+  );
+}
+
+function segmentCount(job: JobStatus): number {
+  return Array.isArray(job.result_segments) ? job.result_segments.length : 0;
+}
+
+function looksCancelled(error: unknown): boolean {
+  const text = String((error as Error)?.message || error || "");
+  return /插件已停用|PLUGIN_INACTIVE|Abort/i.test(text);
+}
+
+/**
+ * 深度拆解的入口。
+ *
+ * 长任务（1～5 分钟）刻意不绑页面生命周期：
+ * - job_id 先写进视频节点，页面刷新后按钮再点时能认领上次的结果；
+ * - 任务台那边也把状态落盘，节点上的 id 丢了还能按视频路径找回来；
+ * - 已有结果时先问一句，避免手一滑又花一遍视频理解和 LLM 的钱。
+ *
+ * 重新生成必须在输入框里明写「重新生成」才触发：点「取消」永远什么都不做，
+ * 不会因为点错一个按钮就重跑几分钟的视频理解。
+ */
+export async function deepDecompose(ctx: CanvasNodeContext) {
+  const path = await ensureSourcePath(ctx);
+  const meta = (ctx.node.metadata || {}) as any;
+  const rememberedId = String(meta.vfDeepJobId || "").trim();
+  const attachedId = String(meta.vfDeepAttachedJobId || "").trim();
+
+  let existing: JobStatus | null = null;
+  if (rememberedId) existing = await fetchJob(rememberedId);
+  if (!existing) existing = await findLatestJob("deep_decompose", path);
+
+  const onCanvas = findDecomposeTextNode(ctx, [rememberedId, attachedId]);
+  // 那张卡已经是 success 且属于这次结果：结果确实在画布上。
+  // error / 空状态说明上次没写完，要补
+  const alreadyOnCanvas = Boolean(existing && onCanvas && onCanvas.status === "success" && onCanvas.jobId === existing.id);
+
+  let force = false;
+  if (jobHasResult(existing)) {
+    const count = segmentCount(existing);
+    const when = describeJobTime(existing);
+    const summary = `这条视频在 ${when} 已经拆解过${count ? `（${count} 个片段）` : ""}。`;
+    if (alreadyOnCanvas) {
+      const answer = window.prompt(
+        `${summary}\n结果已经在画布上了。\n\n` +
+          `要重新生成吗？会重新看一遍视频并重写全部提示词，通常要几分钟。\n` +
+          `输入「重新生成」再点「确定」才会重跑；直接点「确定」或「取消」都保持现状。`,
+        "",
+      );
+      if (answer == null) return;
+      if (!/重新生成|重跑|redo|regenerate/i.test(answer)) {
+        toast("画布上已经是这条视频的拆解结果，没有改动");
+        return;
+      }
+      force = true;
+    } else {
+      const answer = window.prompt(
+        `${summary}\n\n` +
+          `直接点「确定」：把上次的结果写进画布，不重新生成。\n` +
+          `要重新生成：输入「重新生成」再点「确定」（会重新看一遍视频并重写全部提示词，通常要几分钟）。\n\n` +
+          `点「取消」保持现状，什么都不做。`,
+        "",
+      );
+      if (answer == null) return;
+      if (/重新生成|重跑|redo|regenerate/i.test(answer)) {
+        force = true;
+      } else {
+        toast("用上次的拆解结果，不重新生成");
+        // 进行中 / 失败的那张卡直接改写；已经是成功卡就不覆盖，另铺一张
+        await attachDecomposeResult(ctx, existing, onCanvas && onCanvas.status !== "success" ? onCanvas.id : undefined);
+        return;
+      }
+    }
+  }
+
+  // 正在跑的任务永远接上，不并排开第二个——两个任务抢同一个输出目录会互相覆盖
+  const running = !force && existing && existing.status === "running" ? existing : null;
+  // 重新生成要新开一张卡（旧结果留着对照）；已完成的卡也不覆盖，其余情况接在旧卡上改写
+  const reuseCard = !force && onCanvas && onCanvas.status !== "success";
+  const loadingId = reuseCard ? onCanvas.id : await createLoadingTextNode(ctx, "全片拆解");
+
+  toast(
+    running
+      ? "接着上次没跑完的拆解继续（结果会写进当前画布）"
+      : "全片拆解已开始：右侧会出现「进行中」节点（通常 1～5 分钟）",
+  );
+
+  let jobId = String(running?.id || rememberedId || "").trim();
+  try {
+    if (!running) {
+      const started = await startJob({
+        action: "deep_decompose",
+        path,
+        title: ctx.node.title || "",
+        params: force ? { force: true } : {},
+      });
+      jobId = String(started.job_id || "").trim();
+      if (started.reused_job) toast("这条视频已经在处理，直接接上进度");
+      if (force) toast("已重新生成：新结果会另外铺一份，旧卡片可手动删除");
+    }
+    if (jobId) {
+      // 记在视频节点上：刷新后不用问任务台也能找回
+      try {
+        await ctx.updateMetadata({ vfDeepJobId: jobId } as any);
+      } catch {
+        /* 元数据写不进去也不影响任务本身 */
+      }
+    }
+
     let lastMessage = "";
-    const job = await pollJob(started.job_id, async (status) => {
+    const job = await pollJob(jobId, async (status) => {
       const message = String(status.message || "").trim();
       if (!message || message === lastMessage) return;
       lastMessage = message;
@@ -446,20 +665,30 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
             type: "update_node",
             id: loadingId,
             metadata: {
-              content: `全片拆解进行中…\n\n概况 / 视觉基因 / 创作骨架 / 剧情片段\n\n${message}\n\n请保持任务台与画布页面打开。`,
+              content: `全片拆解进行中…\n\n概况 / 视觉基因 / 创作骨架 / 剧情片段\n\n${message}\n\n页面刷新不会中断任务：刷新后重新点一次「深度拆解」就能把结果接回来。`,
               status: "loading",
               fontSize: 13,
             },
           },
         ]);
       } catch {
-        /* 节点已被删则忽略进度回写 */
+        /* 节点已被删或页面已刷新，忽略进度回写 */
       }
     });
-    const decomposeId = await attachTextResult(ctx, job, String(job.result_title || "全片拆解"), loadingId);
-    await attachCastSceneGroup(ctx, job, decomposeId);
-    await attachSegmentGroups(ctx, job, decomposeId);
+
+    await attachDecomposeResult(ctx, job, loadingId, { skipExisting: !force });
+    try {
+      await ctx.updateMetadata({ vfDeepAttachedJobId: String(job.id || jobId) } as any);
+    } catch {
+      /* ignore */
+    }
   } catch (error) {
+    if (looksCancelled(error)) {
+      // 页面刷新 / 插件重载导致写回被取消：任务本身还在任务台跑，结果也留着
+      toast("页面已刷新，任务仍在后台继续；重新点一次「深度拆解」即可把结果接回画布", "info");
+      bridgeLog("warn", "全片拆解写回被取消（页面刷新或插件重载）", { jobId, path });
+      return;
+    }
     try {
       await ctx.transact([
         {
@@ -476,9 +705,36 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
     } catch {
       /* ignore */
     }
-    logError("全片拆解失败", error, { loadingId, path: sourcePath(ctx) });
+    logError("全片拆解失败", error, { loadingId, path });
     throw error;
   }
+}
+
+/** 把一次任务的结果铺进画布：正文卡 + 角色与场景分组 + 每片段一个分组。 */
+async function attachDecomposeResult(
+  ctx: CanvasNodeContext,
+  job: JobStatus,
+  loadingId?: string,
+  { skipExisting = true }: { skipExisting?: boolean } = {},
+) {
+  const jobTag = String(job.id || "").trim();
+  const decomposeId = await attachTextResult(
+    ctx,
+    job,
+    String(job.result_title || "全片拆解"),
+    loadingId,
+    jobTag,
+  );
+  if (!skipExisting) {
+    // 用户明确要求重新生成：完整铺一份新的，旧卡片留着对照
+    await attachCastSceneGroup(ctx, job, decomposeId, jobTag);
+    await attachSegmentGroups(ctx, job, decomposeId, new Set(), jobTag);
+    return;
+  }
+  // 刷新重连时画布上可能已经有一半结果：只补缺的，避免整组重复
+  const have = canvasArtifacts(ctx, jobTag);
+  if (!have.cast) await attachCastSceneGroup(ctx, job, decomposeId, jobTag);
+  await attachSegmentGroups(ctx, job, decomposeId, have.segments, jobTag);
 }
 
 export async function superres(ctx: CanvasNodeContext) {

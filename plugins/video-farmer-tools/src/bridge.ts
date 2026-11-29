@@ -8,10 +8,15 @@ export type JobClip = { id: string; label?: string; path?: string; duration?: nu
 
 export type JobStatus = {
   ok?: boolean;
+  id?: string;
   status?: string;
   progress?: number;
   message?: string;
   error?: string;
+  action?: string;
+  path?: string;
+  reused_job?: boolean;
+  found?: boolean;
   result_kind?: "text" | "video" | "audio" | "image";
   result_text?: string;
   result_path?: string;
@@ -75,7 +80,37 @@ export async function startJob(body: Record<string, unknown>): Promise<{ job_id:
   if (!response.ok || data.ok === false) {
     throw new Error(data.error || data.message || `无法启动任务 HTTP ${response.status}`);
   }
-  return data;
+  return { ...data, job_id: String(data.job_id || data.id || "") };
+}
+
+/**
+ * 这条视频上一次同工具的任务。画布刷新后靠它把已完成的结果认领回来，
+ * 不必重新上传、重新跑视频理解和 LLM。
+ */
+export async function findLatestJob(action: string, sourcePath: string): Promise<JobStatus | null> {
+  const query = new URLSearchParams({ action, path: sourcePath });
+  let response: Response;
+  try {
+    response = await fetch(`${BRIDGE}/api/canvas/video-tools/latest?${query.toString()}`);
+  } catch {
+    return null;
+  }
+  const data = await readJson(response).catch(() => null);
+  if (!response.ok || !data?.ok || !data.found) return null;
+  return data as JobStatus;
+}
+
+/** 只问一次任务状态，不等它结束。刷新后想先看「上次跑到哪了」时用。 */
+export async function fetchJob(jobId: string): Promise<JobStatus | null> {
+  if (!jobId) return null;
+  try {
+    const response = await fetch(`${BRIDGE}/api/canvas/video-tools/jobs/${encodeURIComponent(jobId)}`);
+    const data = await readJson(response).catch(() => null);
+    if (!response.ok || !data?.ok) return null;
+    return data as JobStatus;
+  } catch {
+    return null;
+  }
 }
 
 /** 轮询任务直到终态。长任务不要传节点的 scope.signal——工具栏重建会把它 abort 掉。 */
