@@ -18,7 +18,22 @@ export type JobStatus = {
   result_mime?: string;
   result_title?: string;
   result_assets?: unknown;
+  result_segments?: unknown;
   clips?: JobClip[];
+};
+
+/** 深度拆解的分段结果：每段四件东西——片段提示词、关键帧、片段视频、分镜提示词。 */
+export type JobSegment = {
+  index: number;
+  start: number;
+  end: number;
+  duration: number;
+  keyframe?: number;
+  title?: string;
+  prompt?: string;
+  shot_prompt?: string;
+  frame_path?: string;
+  clip_path?: string;
 };
 
 export function nanoid(size = 21): string {

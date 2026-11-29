@@ -1,5 +1,5 @@
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
-import { BRIDGE, fetchResultBlob, nanoid, pollJob, putImageAsset, putMediaAsset, startJob, type JobStatus } from "./bridge";
+import { BRIDGE, fetchResultBlob, nanoid, pollJob, putImageAsset, putMediaAsset, startJob, type JobSegment, type JobStatus } from "./bridge";
 import { fitSize, captureVideoFrame, findNodeVideo, imageNodeMetadata, placeRight } from "./canvas-utils";
 import { logError } from "./log";
 import { toast } from "./toast";
@@ -283,6 +283,151 @@ export async function attachCastSceneGroup(ctx: CanvasNodeContext, job: JobStatu
   }
 }
 
+export function normalizeSegments(raw: unknown): JobSegment[] {
+  return (Array.isArray(raw) ? raw : [])
+    .map((item: any) => ({
+      index: Number(item?.index || 0),
+      start: Number(item?.start || 0),
+      end: Number(item?.end || 0),
+      duration: Number(item?.duration || 0),
+      keyframe: Number(item?.keyframe ?? item?.start ?? 0),
+      title: String(item?.title || "").trim(),
+      prompt: String(item?.prompt || "").trim(),
+      shot_prompt: String(item?.shot_prompt || "").trim(),
+      frame_path: String(item?.frame_path || "").trim(),
+      clip_path: String(item?.clip_path || "").trim(),
+    }))
+    .filter((item) => item.index > 0 && item.end > item.start);
+}
+
+/**
+ * 深度拆解的分段结果：每个片段铺成一个「分组」，组里四张卡——
+ * 片段提示词、关键帧图、片段视频、分镜提示词。按时间从上往下排，方便对照原片。
+ */
+export async function attachSegmentGroups(ctx: CanvasNodeContext, job: JobStatus, decomposeNodeId: string) {
+  const segments = normalizeSegments(job.result_segments);
+  if (!segments.length) return;
+  const origin = ctx.getNode?.(decomposeNodeId) || ctx.node;
+  const baseX = Number(origin?.position?.x ?? ctx.node.position.x) + Number(origin?.width ?? 420) + 96;
+  const baseY = Number(origin?.position?.y ?? ctx.node.position.y);
+  const promptW = 360;
+  const gap = 40;
+  const cardGap = 26;
+  const naturalW = Number(ctx.node.metadata?.naturalWidth || 576);
+  const naturalH = Number(ctx.node.metadata?.naturalHeight || 1024);
+  const media = fitSize(naturalW, naturalH, 300);
+  const rowH = Math.max(media.height, 360) + gap;
+
+  let made = 0;
+  for (const [row, seg] of segments.entries()) {
+    const y = baseY + row * rowH;
+    const memberIds: string[] = [];
+    const stamp = `${Date.now()}-${nanoid(5)}-${seg.index}`;
+
+    const promptText = seg.prompt || `片段${seg.index}：${seg.start.toFixed(1)}–${seg.end.toFixed(1)}s（提示词生成失败，可点工具栏重跑）`;
+    const promptId = `seg-prompt-${stamp}`;
+    const promptH = Math.min(620, 180 + Math.ceil(promptText.length / 34) * 17);
+    const promptNode = {
+      id: promptId,
+      type: "text",
+      title: `片段${seg.index}提示词`,
+      position: { x: baseX, y },
+      width: promptW,
+      height: promptH,
+      metadata: { content: promptText, status: "success", fontSize: 13 },
+    };
+
+    const cards: Array<Record<string, unknown>> = [promptNode];
+    let x = baseX + promptW + cardGap;
+
+    if (seg.frame_path) {
+      try {
+        const blob = await fetchResultBlob(seg.frame_path);
+        const stored = await putImageAsset(blob, "image/jpeg");
+        const fitted = fitSize(stored.width || 768, stored.height || 768, 300);
+        cards.push({
+          id: `seg-frame-${stamp}`,
+          type: "image",
+          title: `镜${seg.index}关键帧`,
+          position: { x, y },
+          width: fitted.width,
+          height: fitted.height,
+          metadata: imageNodeMetadata(stored, { prompt: promptText }),
+        });
+        x += fitted.width + cardGap;
+      } catch (error) {
+        logError("片段关键帧上传失败", error, { index: seg.index, frame_path: seg.frame_path });
+      }
+    }
+
+    if (seg.clip_path) {
+      try {
+        const blob = await fetchResultBlob(seg.clip_path);
+        const typed = blob.type ? blob : new Blob([blob], { type: "video/mp4" });
+        const storageKey = await putMediaAsset(typed, "video/mp4");
+        cards.push({
+          id: `seg-clip-${stamp}`,
+          type: "video",
+          title: `镜${seg.index}视频`,
+          position: { x, y },
+          width: media.width,
+          height: media.height,
+          metadata: {
+            status: "success",
+            storageKey,
+            mimeType: "video/mp4",
+            bytes: typed.size,
+            naturalWidth: naturalW,
+            naturalHeight: naturalH,
+          },
+        });
+        x += media.width + cardGap;
+      } catch (error) {
+        logError("片段视频上传失败", error, { index: seg.index, clip_path: seg.clip_path });
+      }
+    }
+
+    const shotText = seg.shot_prompt || `分镜 ${seg.index} · ${seg.start.toFixed(1)}-${seg.end.toFixed(1)}s\n（分镜提示词生成失败，可点工具栏重跑）`;
+    const shotH = Math.min(620, 160 + Math.ceil(shotText.length / 34) * 17);
+    cards.push({
+      id: `seg-shot-${stamp}`,
+      type: "text",
+      title: `镜${seg.index}分镜`,
+      position: { x, y },
+      width: promptW,
+      height: shotH,
+      metadata: { content: shotText, status: "success", fontSize: 13 },
+    });
+
+    try {
+      // 一次一批写入：卡片之间相对位置固定，全部落盘后再建组，组框才不会算错
+      await ctx.transact(
+        cards.map((node) => ({ type: "add_node" as const, node: node as any })),
+      );
+    } catch (error) {
+      logError("写入片段卡片失败", error, { index: seg.index });
+      toast(`片段${seg.index}写入失败：${(error as Error)?.message || error}`, "error");
+      continue;
+    }
+    memberIds.push(...cards.map((node) => String(node.id)));
+
+    try {
+      await ctx.transact([
+        {
+          type: "group_nodes",
+          ids: memberIds,
+          id: `group-seg-${stamp}`,
+          title: seg.title || `片段${seg.index}`,
+        } as any,
+      ]);
+    } catch (error) {
+      logError("片段建组失败", error, { index: seg.index, memberIds });
+    }
+    made += 1;
+  }
+  toast(`已生成 ${made} 个片段分组（每组：提示词 / 关键帧 / 视频 / 分镜）`, "success");
+}
+
 export async function deepDecompose(ctx: CanvasNodeContext) {
   const loadingId = await createLoadingTextNode(ctx, "全片拆解");
   toast("全片拆解已开始：右侧会出现「进行中」节点（通常 1～5 分钟）");
@@ -313,6 +458,7 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
     });
     const decomposeId = await attachTextResult(ctx, job, String(job.result_title || "全片拆解"), loadingId);
     await attachCastSceneGroup(ctx, job, decomposeId);
+    await attachSegmentGroups(ctx, job, decomposeId);
   } catch (error) {
     try {
       await ctx.transact([
