@@ -1,4 +1,4 @@
-# infinite-canvas × video-farmer
+# infinite-canvas × 视频工厂（video-factory）
 
 本目录是 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)（MIT）的本地副本。下载页「无限画布」会打开本机 CLI 工作台（默认 `http://127.0.0.1:17371`）。
 
@@ -8,7 +8,7 @@
 
 ```bash
 npx -y @basketikun/infinite-canvas@latest serve --port 17371 \
-  --data-dir "$HOME/.infinite-canvas/workspace/video-farmer"
+  --data-dir "$HOME/.infinite-canvas/workspace/video-factory"
 ```
 
 或从本目录源码：
@@ -29,23 +29,23 @@ docker compose up -d
 
 打开画布 → 右上角设置 → 新增渠道：
 
-- Base URL：皮皮虾 OpenAI 兼容网关（与 video-farmer 复刻页相同）
+- Base URL：皮皮虾 OpenAI 兼容网关（与视频工厂复刻页相同）
 - API Key：皮皮虾密钥
 - 再为生图 / 视频 / 文本模型建分组并拉取模型
 
-密钥与画布数据保存在本机工作区（CLI）或浏览器（纯 Web），不会经 video-farmer 转发。
+密钥与画布数据保存在本机工作区（CLI）或浏览器（纯 Web），不会经视频工厂转发。
 
 ## 桥接媒体
 
 点击「无限画布」时，任务台会：
 
-1. 把当前视频拷到 `~/.infinite-canvas/workspace/video-farmer/imports/<任务名>/`
+1. 把当前视频拷到 `~/.infinite-canvas/workspace/video-factory/imports/<任务名>/`
 2. 调用 infinite-canvas API **新建画布**，并自动挂上该视频节点（`metadata.vfSourcePath` 记本地路径；**不**自动跑深度拆解）
 3. 直接打开 `/canvas/<id>` 进入该画布
 
 ## 视频工具栏（皮皮虾对齐）
 
-插件：`plugins/video-farmer-tools`（工作区路径 `~/.infinite-canvas/workspace/video-farmer/plugins/video-farmer-tools/`）。
+插件：`plugins/video-farmer-tools`（工作区路径 `~/.infinite-canvas/workspace/video-factory/plugins/video-farmer-tools/`）。
 
 选中视频节点后工具栏提供 11 项，全部在画布内出结果节点：
 
@@ -77,13 +77,13 @@ python3 scripts/setup_infinite_canvas.py
 
 ```bash
 SRC=tools/infinite-canvas/plugins/video-farmer-tools
-DEST="$HOME/.infinite-canvas/workspace/video-farmer/plugins/video-farmer-tools"
+DEST="$HOME/.infinite-canvas/workspace/video-factory/plugins/video-farmer-tools"
 cd "$SRC" && pnpm install && pnpm build
 mkdir -p "$DEST/dist"
 cp -R "$SRC/dist/." "$DEST/dist/"
 rm -f "$DEST/client.js"
 cp "$SRC/plugin.json" "$SRC/icon.svg" "$SRC/GUIDE.md" "$DEST/"
-printf '%s\n' '{"name":"canvas-plugin-video-farmer-tools","version":"1.0.0","description":"视频工厂工具栏","author":"video-farmer"}' > "$DEST/package.json"
+printf '%s\n' '{"name":"canvas-plugin-video-farmer-tools","version":"1.0.0","description":"视频工厂工具栏","author":"video-factory"}' > "$DEST/package.json"
 curl -s -X PUT "http://127.0.0.1:17371/api/plugins/video-farmer-tools/enabled" \
   -H 'Content-Type: application/json' -d '{"enabled":true}'
 ```
