@@ -8,7 +8,12 @@ export function fitSize(width: number, height: number, max = 420) {
   return { width: Math.round(w * scale * 100) / 100, height: Math.round(h * scale * 100) / 100 };
 }
 
-export function placeRight(ctx: CanvasNodeContext, width: number, height: number, gap = 48) {
+export function placeRight(
+  ctx: { node: { position: { x: number; y: number }; width: number } },
+  width: number,
+  height: number,
+  gap = 48,
+) {
   return { x: ctx.node.position.x + ctx.node.width + gap, y: ctx.node.position.y, width, height };
 }
 

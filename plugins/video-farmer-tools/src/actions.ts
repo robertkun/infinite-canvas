@@ -2,6 +2,8 @@ import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import { BRIDGE, bridgeLog, fetchJob, fetchResultBlob, findLatestJob, nanoid, pollJob, putImageAsset, putMediaAsset, startJob, type JobSegment, type JobStatus } from "./bridge";
 import { fitSize, captureVideoFrame, findNodeVideo, imageNodeMetadata, placeRight } from "./canvas-utils";
 import { confirmRegenerate } from "./dialog";
+import { claimJob, releaseJob, withAttachLock } from "./job-tracker";
+import type { CanvasView } from "./attach-view";
 import { logError } from "./log";
 import { toast } from "./toast";
 
@@ -51,7 +53,7 @@ async function runBridgeAction(ctx: CanvasNodeContext, action: string, params: R
 }
 
 export async function attachTextResult(
-  ctx: CanvasNodeContext,
+  ctx: CanvasView,
   job: JobStatus,
   title: string,
   existingId?: string,
@@ -62,7 +64,13 @@ export async function attachTextResult(
   const tag = jobTag ? { vfJobId: jobTag } : {};
   if (existingId) {
     await ctx.transact([
-      { type: "update_node", id: existingId, patch: { height, title }, metadata: { content: text, status: "success", fontSize: 13, ...tag } },
+      {
+        type: "update_node",
+        id: existingId,
+        patch: { height, title },
+        // errorDetails 清掉：刷新时宿主会先标成「生成已中断」，结果其实回来了
+        metadata: { content: text, status: "success", errorDetails: undefined, fontSize: 13, ...tag },
+      },
     ]);
     toast("全片拆解已写入画布", "success");
     return existingId;
@@ -89,7 +97,7 @@ export async function attachTextResult(
 }
 
 export async function attachMediaResult(
-  ctx: CanvasNodeContext,
+  ctx: CanvasView,
   job: JobStatus,
   kind: "video" | "audio",
   title: string,
@@ -131,10 +139,10 @@ export async function attachMediaResult(
   toast(`${title}已写入画布`, "success");
 }
 
-export async function createLoadingTextNode(ctx: CanvasNodeContext, title: string): Promise<string> {
+export async function createLoadingTextNode(ctx: CanvasView, title: string): Promise<string> {
   const id = `text-${Date.now()}-${nanoid(5)}`;
   const size = placeRight(ctx, 420, 280);
-  const content = `${title}进行中…\n\n将输出：概况 · 一句话剧情 · 视觉基因 · 创作骨架 · 剧情片段。\n正在用视频理解模型看完整段视频，通常需要 1～5 分钟。\n请保持任务台与画布页面打开。`;
+  const content = `${title}进行中…\n\n将输出：概况 · 一句话剧情 · 视觉基因 · 创作骨架 · 剧情片段。\n正在用视频理解模型看完整段视频，通常需要 1～5 分钟。\n任务在任务台后台跑，跑完会自动写回这张卡片——刷新页面也不用再点「深度拆解」。`;
   await ctx.transact([
     {
       type: "add_node",
@@ -205,7 +213,7 @@ export function parseAssetsFromText(text: string): CastAsset[] {
 
 /** 把全片拆解里的角色 / 场景资产铺成卡片并建组。 */
 export async function attachCastSceneGroup(
-  ctx: CanvasNodeContext,
+  ctx: CanvasView,
   job: JobStatus,
   decomposeNodeId: string,
   jobTag = "",
@@ -323,7 +331,7 @@ export function normalizeSegments(raw: unknown): JobSegment[] {
  * 片段提示词、关键帧图、片段视频、分镜提示词。按时间从上往下排，方便对照原片。
  */
 export async function attachSegmentGroups(
-  ctx: CanvasNodeContext,
+  ctx: CanvasView,
   job: JobStatus,
   decomposeNodeId: string,
   skipIndexes: Set<number> = new Set(),
@@ -462,8 +470,8 @@ const DECOMPOSE_TITLE = /全片拆解|深度拆解/;
  * 挂在视频节点下游、标题像拆解结果的文本卡（进行中 / 已完成 / 失败都算）。
  * 连在下游或带着本节点 job 标记的才算这条视频的，别接错到别的视频上。
  */
-function findDecomposeTextNode(
-  ctx: CanvasNodeContext,
+export function findDecomposeTextNode(
+  ctx: Pick<CanvasView, "getDownstream" | "getNodes">,
   knownJobIds: string[] = [],
 ): { id: string; status: string; jobId: string } | null {
   const shape = (item: any) => ({
@@ -505,7 +513,7 @@ function findDecomposeTextNode(
  * 靠 job id 才分得清「这些是本次拆解的」和「别的视频的」。
  */
 function canvasArtifacts(
-  ctx: CanvasNodeContext,
+  ctx: CanvasView,
   jobId: string,
 ): { cast: boolean; segments: Set<number> } {
   const segments = new Set<number>();
@@ -641,6 +649,8 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
       if (force) toast("已重新生成：新结果会另外铺一份，旧卡片可手动删除");
     }
     if (jobId) {
+      // 前台已经有人接了，刷新后的自动接回先让一让
+      claimJob(jobId);
       // 记在视频节点上：刷新后不用问任务台也能找回
       try {
         await ctx.updateMetadata({ vfDeepJobId: jobId } as any);
@@ -661,7 +671,7 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
             type: "update_node",
             id: loadingId,
             metadata: {
-              content: `全片拆解进行中…\n\n概况 / 视觉基因 / 创作骨架 / 剧情片段\n\n${message}\n\n页面刷新不会中断任务：刷新后重新点一次「深度拆解」就能把结果接回来。`,
+              content: `全片拆解进行中…\n\n概况 / 视觉基因 / 创作骨架 / 剧情片段\n\n${message}\n\n任务在后台继续，跑完会自动写回这张卡片，刷新页面也不用再点按钮。`,
               status: "loading",
               fontSize: 13,
             },
@@ -672,7 +682,7 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
       }
     });
 
-    await attachDecomposeResult(ctx, job, loadingId, { skipExisting: !force });
+    await withAttachLock(() => attachDecomposeResult(ctx, job, loadingId, { skipExisting: !force }));
     try {
       await ctx.updateMetadata({ vfDeepAttachedJobId: String(job.id || jobId) } as any);
     } catch {
@@ -680,11 +690,12 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
     }
   } catch (error) {
     if (looksCancelled(error)) {
-      // 页面刷新 / 插件重载导致写回被取消：任务本身还在任务台跑，结果也留着
-      toast("页面已刷新，任务仍在后台继续；重新点一次「深度拆解」即可把结果接回画布", "info");
+      // 页面刷新 / 插件重载导致写回被取消：任务还在任务台跑，刷新后会由 resume 自动接回
+      toast("页面刷新打断了写回，任务仍在后台继续；结果跑完会自动写回画布", "info");
       bridgeLog("warn", "全片拆解写回被取消（页面刷新或插件重载）", { jobId, path });
       return;
     }
+    const details = `全片拆解失败：${(error as Error)?.message || error}\n\n（完整堆栈见浏览器控制台 [video-farmer-tools]）`;
     try {
       await ctx.transact([
         {
@@ -692,10 +703,12 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
           id: loadingId,
           patch: { title: "全片拆解（失败）" },
           metadata: {
-            content: `全片拆解失败：\n${(error as Error)?.message || error}\n\n（完整堆栈见浏览器控制台 [video-farmer-tools]）`,
+            content: details,
+            // 文本节点在 error 状态只显示 errorDetails
+            errorDetails: details,
             status: "error",
             fontSize: 13,
-          },
+          } as any,
         },
       ]);
     } catch {
@@ -703,12 +716,15 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
     }
     logError("全片拆解失败", error, { loadingId, path });
     throw error;
+  } finally {
+    // 前台这次已经收尾：刷新后的自动接回可以接手，不会重复写
+    if (jobId) releaseJob(jobId);
   }
 }
 
 /** 把一次任务的结果铺进画布：正文卡 + 角色与场景分组 + 每片段一个分组。 */
-async function attachDecomposeResult(
-  ctx: CanvasNodeContext,
+export async function attachDecomposeResult(
+  ctx: CanvasView,
   job: JobStatus,
   loadingId?: string,
   { skipExisting = true }: { skipExisting?: boolean } = {},
