@@ -1,6 +1,7 @@
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import { BRIDGE, bridgeLog, fetchJob, fetchResultBlob, findLatestJob, nanoid, pollJob, putImageAsset, putMediaAsset, startJob, type JobSegment, type JobStatus } from "./bridge";
 import { fitSize, captureVideoFrame, findNodeVideo, imageNodeMetadata, placeRight } from "./canvas-utils";
+import { confirmRegenerate } from "./dialog";
 import { logError } from "./log";
 import { toast } from "./toast";
 
@@ -563,8 +564,8 @@ function looksCancelled(error: unknown): boolean {
  * - 任务台那边也把状态落盘，节点上的 id 丢了还能按视频路径找回来；
  * - 已有结果时先问一句，避免手一滑又花一遍视频理解和 LLM 的钱。
  *
- * 重新生成必须在输入框里明写「重新生成」才触发：点「取消」永远什么都不做，
- * 不会因为点错一个按钮就重跑几分钟的视频理解。
+ * 已有结果时只问「取消 / 重新生成」两个选项：点「取消」永远什么都不做，
+ * 不会因为点错一个按钮就重跑几分钟的视频理解；上次的结果还没写进画布就直接写，不再多问一遍。
  */
 export async function deepDecompose(ctx: CanvasNodeContext) {
   const path = await ensureSourcePath(ctx);
@@ -583,40 +584,35 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
 
   let force = false;
   if (jobHasResult(existing)) {
-    const count = segmentCount(existing);
-    const when = describeJobTime(existing);
-    const summary = `这条视频在 ${when} 已经拆解过${count ? `（${count} 个片段）` : ""}。`;
-    if (alreadyOnCanvas) {
-      const answer = window.prompt(
-        `${summary}\n结果已经在画布上了。\n\n` +
-          `要重新生成吗？会重新看一遍视频并重写全部提示词，通常要几分钟。\n` +
-          `输入「重新生成」再点「确定」才会重跑；直接点「确定」或「取消」都保持现状。`,
-        "",
+    if (!alreadyOnCanvas) {
+      // 任务台有结果、画布上没有：直接铺回来，不花钱也不花时间。
+      // 要重新生成的话，铺完之后再点一次「深度拆解」就会出现「取消 / 重新生成」。
+      toast("用上次的拆解结果，不重新生成（要重跑请再点一次「深度拆解」）");
+      await attachDecomposeResult(
+        ctx,
+        existing,
+        onCanvas && onCanvas.status !== "success" ? onCanvas.id : undefined,
       );
-      if (answer == null) return;
-      if (!/重新生成|重跑|redo|regenerate/i.test(answer)) {
-        toast("画布上已经是这条视频的拆解结果，没有改动");
-        return;
+      try {
+        await ctx.updateMetadata({ vfDeepAttachedJobId: String(existing.id || "") } as any);
+      } catch {
+        /* ignore */
       }
-      force = true;
-    } else {
-      const answer = window.prompt(
-        `${summary}\n\n` +
-          `直接点「确定」：把上次的结果写进画布，不重新生成。\n` +
-          `要重新生成：输入「重新生成」再点「确定」（会重新看一遍视频并重写全部提示词，通常要几分钟）。\n\n` +
-          `点「取消」保持现状，什么都不做。`,
-        "",
-      );
-      if (answer == null) return;
-      if (/重新生成|重跑|redo|regenerate/i.test(answer)) {
-        force = true;
-      } else {
-        toast("用上次的拆解结果，不重新生成");
-        // 进行中 / 失败的那张卡直接改写；已经是成功卡就不覆盖，另铺一张
-        await attachDecomposeResult(ctx, existing, onCanvas && onCanvas.status !== "success" ? onCanvas.id : undefined);
-        return;
-      }
+      return;
     }
+    const count = segmentCount(existing);
+    const choice = await confirmRegenerate({
+      title: "这条视频已经拆解过了",
+      lines: [
+        `${describeJobTime(existing)} 已拆解${count ? `，共 ${count} 个片段` : ""}，结果已经在画布上了。`,
+        "重新生成会重新看一遍视频、重写全部提示词，通常要几分钟；新结果会另外铺一份，旧卡片保留。",
+      ],
+    });
+    if (choice !== "regenerate") {
+      toast("保持现状，没有改动");
+      return;
+    }
+    force = true;
   }
 
   // 正在跑的任务永远接上，不并排开第二个——两个任务抢同一个输出目录会互相覆盖
