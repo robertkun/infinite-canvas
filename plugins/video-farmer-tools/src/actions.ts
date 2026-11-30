@@ -1,6 +1,6 @@
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
-import { BRIDGE, bridgeLog, fetchJob, fetchResultBlob, findLatestJob, nanoid, pollJob, putImageAsset, putMediaAsset, startJob, type JobSegment, type JobStatus } from "./bridge";
-import { fitSize, captureVideoFrame, findNodeVideo, imageNodeMetadata, placeRight } from "./canvas-utils";
+import { BRIDGE, bridgeLog, errorSummary, fetchJob, fetchResultBlob, findLatestJob, nanoid, pollJob, putImageAsset, putMediaAsset, startJob, type JobSegment, type JobStatus } from "./bridge";
+import { fitSize, captureVideoFrame, canvasRects, findNodeVideo, GROUP_PAD_BOTTOM, GROUP_PAD_TOP, GROUP_PAD_X, imageNodeMetadata, placeFree, placeRight, type CanvasRect } from "./canvas-utils";
 import { confirmRegenerate } from "./dialog";
 import { claimJob, releaseJob, withAttachLock } from "./job-tracker";
 import type { CanvasView } from "./attach-view";
@@ -19,15 +19,23 @@ export async function ensureSourcePath(ctx: CanvasNodeContext): Promise<string> 
   const url = String((ctx.node.metadata as any)?.url || "").trim();
   if (!storageKey && !url) throw new Error("这个视频节点没有可处理的本地素材");
   const blob = await ctx.media.read(storageKey || undefined, url || undefined, ctx.scope.signal);
-  const upload = await fetch(`${BRIDGE}/api/canvas/video-tools/upload`, {
-    method: "POST",
-    headers: {
-      "Content-Type": blob.type || "video/mp4",
-      "X-Filename": encodeURIComponent(ctx.node.title || "video.mp4"),
-    },
-    body: blob,
-    signal: ctx.scope.signal,
-  });
+  // 这一步是跨源上传，「网络层失败」多半是任务台没开或预检被拒，
+  // 裸的 Failed to fetch 看不出原因，统一换成能看懂的提示。
+  let upload: Response;
+  try {
+    upload = await fetch(`${BRIDGE}/api/canvas/video-tools/upload`, {
+      method: "POST",
+      headers: {
+        "Content-Type": blob.type || "video/mp4",
+        "X-Filename": encodeURIComponent(ctx.node.title || "video.mp4"),
+      },
+      body: blob,
+      signal: ctx.scope.signal,
+    });
+  } catch (error) {
+    if (ctx.scope.signal.aborted) throw error;
+    throw new Error(`无法连接任务台 ${BRIDGE}：${errorSummary(error)}`);
+  }
   const data = await upload.json().catch(() => ({}));
   if (!upload.ok || !data.path) throw new Error(data.error || "上传到任务台失败。请确认任务台已启动。");
   await ctx.updateMetadata({ vfSourcePath: data.path } as any);
@@ -76,7 +84,9 @@ export async function attachTextResult(
     return existingId;
   }
   const id = `text-${Date.now()}-${nanoid(5)}`;
-  const size = placeRight(ctx, 420, height);
+  // 重新生成会再铺一张拆解卡，和旧卡同一个位置就会叠在一起；按最终高度先找空位。
+  const anchor = placeRight(ctx, 420, height);
+  const size = placeFree(occupiedRects(ctx), anchor.x, anchor.width, anchor.height, anchor.y, 32);
   await ctx.transact([
     {
       type: "add_node",
@@ -141,7 +151,9 @@ export async function attachMediaResult(
 
 export async function createLoadingTextNode(ctx: CanvasView, title: string): Promise<string> {
   const id = `text-${Date.now()}-${nanoid(5)}`;
-  const size = placeRight(ctx, 420, 280);
+  // 进度卡最后会被结果正文替换、高度跟着变，按结果卡的最大高度占位，免得写完压住下面的卡。
+  const anchor = placeRight(ctx, 420, 280);
+  const size = placeFree(occupiedRects(ctx), anchor.x, anchor.width, 720, anchor.y, 32);
   const content = `${title}进行中…\n\n将输出：概况 · 一句话剧情 · 视觉基因 · 创作骨架 · 剧情片段。\n正在用视频理解模型看完整段视频，通常需要 1～5 分钟。\n任务在任务台后台跑，跑完会自动写回这张卡片——刷新页面也不用再点「深度拆解」。`;
   await ctx.transact([
     {
@@ -211,6 +223,18 @@ export function parseAssetsFromText(text: string): CastAsset[] {
   }
 }
 
+/**
+ * 画布上现有的所有节点矩形，作为「别压到别人」的已占区。
+ * 分组框本身也是节点，所以整组的位置会被算进去，新块不会落到组上。
+ */
+function occupiedRects(ctx: CanvasView): CanvasRect[] {
+  try {
+    return canvasRects(typeof ctx.getNodes === "function" ? ctx.getNodes() : []);
+  } catch {
+    return [];
+  }
+}
+
 /** 把全片拆解里的角色 / 场景资产铺成卡片并建组。 */
 export async function attachCastSceneGroup(
   ctx: CanvasView,
@@ -226,19 +250,36 @@ export async function attachCastSceneGroup(
   }
 
   const origin = ctx.getNode?.(decomposeNodeId) || ctx.node;
-  const baseX = Number(origin?.position?.x ?? ctx.node.position.x) + Number(origin?.width ?? 420) + 48;
-  const baseY = Number(origin?.position?.y ?? ctx.node.position.y) + Number(origin?.height ?? 280) + 48;
+  const anchorX = Number(origin?.position?.x ?? ctx.node.position.x);
+  const anchorY = Number(origin?.position?.y ?? ctx.node.position.y);
+  const anchorW = Number(origin?.width ?? 420);
+  const anchorH = Number(origin?.height ?? 280);
   const cardW = 220;
   const gap = 24;
   const columns = Math.min(4, Math.max(2, assets.length));
   const memberIds: string[] = [];
   let framedCount = 0;
 
+  // 整块先算好要占多大，再整块找空位，免得同一块里后面的卡压到前面的卡。
+  // 占位按「整块 + 分组框留白」算：这块最后会建组，组框比卡片大一圈。
+  const slotW = cardW + gap;
+  const blockW = columns * slotW - gap;
+  const blockH = Math.ceil(assets.length / columns) * slotW - gap;
+  const boxW = blockW + GROUP_PAD_X * 2;
+  const boxH = blockH + GROUP_PAD_TOP + GROUP_PAD_BOTTOM;
+  const occupied = occupiedRects(ctx);
+  // 优先放在视频节点正下方（那里本来是空的）；横向和片段列错开，不跟片段抢同一条带。
+  // 下面也被占了（比如已经铺过片段）再往下顺延，总能找到不压人的位置。
+  const belowY = anchorY + anchorH + 48;
+  const box = placeFree(occupied, anchorX, boxW, boxH, belowY, gap);
+  const baseX = box.x + GROUP_PAD_X;
+  const baseY = box.y + GROUP_PAD_TOP;
+
   for (const [index, asset] of assets.entries()) {
     const id = `cast-${Date.now()}-${nanoid(5)}-${index}`;
     const position = {
-      x: baseX + (index % columns) * (cardW + gap),
-      y: baseY + Math.floor(index / columns) * (cardW + gap),
+      x: baseX + (index % columns) * slotW,
+      y: baseY + Math.floor(index / columns) * slotW,
     };
     const title = `${asset.kind}·${asset.name || asset.kind}`;
     const timeLabel = Number.isFinite(asset.t) ? ` @${asset.t.toFixed(1)}s` : "";
@@ -329,6 +370,9 @@ export function normalizeSegments(raw: unknown): JobSegment[] {
 /**
  * 深度拆解的分段结果：每个片段铺成一个「分组」，组里四张卡——
  * 片段提示词、关键帧图、片段视频、分镜提示词。按时间从上往下排，方便对照原片。
+ *
+ * 行高按这一行实际最高的卡片算（提示词卡能有 600 多高，写死行距会压住下一行），
+ * 每行连分组框一起找空位，所以重新生成、刷新补铺都不会盖到已有内容。
  */
 export async function attachSegmentGroups(
   ctx: CanvasView,
@@ -340,55 +384,58 @@ export async function attachSegmentGroups(
   const segments = normalizeSegments(job.result_segments);
   if (!segments.length) return;
   const origin = ctx.getNode?.(decomposeNodeId) || ctx.node;
-  const baseX = Number(origin?.position?.x ?? ctx.node.position.x) + Number(origin?.width ?? 420) + 96;
-  const baseY = Number(origin?.position?.y ?? ctx.node.position.y);
+  const bandX = Number(origin?.position?.x ?? ctx.node.position.x) + Number(origin?.width ?? 420) + 96;
+  const cursor = Number(origin?.position?.y ?? ctx.node.position.y);
   const promptW = 360;
-  const gap = 40;
   const cardGap = 26;
   const naturalW = Number(ctx.node.metadata?.naturalWidth || 576);
   const naturalH = Number(ctx.node.metadata?.naturalHeight || 1024);
   const media = fitSize(naturalW, naturalH, 300);
-  const rowH = Math.max(media.height, 360) + gap;
+  // 已占区随着铺设增长：先把画布上现有的都算进去，每铺好一行再把这行和组框加进来
+  const occupied = occupiedRects(ctx);
 
+  let nextY = cursor;
   let made = 0;
-  for (const [row, seg] of segments.entries()) {
+  for (const seg of segments) {
     if (skipIndexes.has(seg.index)) continue;
-    const y = baseY + row * rowH;
-    const memberIds: string[] = [];
     const stamp = `${Date.now()}-${nanoid(5)}-${seg.index}`;
+    const tag = jobTag ? { vfJobId: jobTag } : {};
 
     const promptText = seg.prompt || `片段${seg.index}：${seg.start.toFixed(1)}–${seg.end.toFixed(1)}s（提示词生成失败，可点工具栏重跑）`;
-    const promptId = `seg-prompt-${stamp}`;
     const promptH = Math.min(620, 180 + Math.ceil(promptText.length / 34) * 17);
-    const tag = jobTag ? { vfJobId: jobTag } : {};
-    const promptNode = {
-      id: promptId,
-      type: "text",
-      title: `片段${seg.index}提示词`,
-      position: { x: baseX, y },
-      width: promptW,
-      height: promptH,
-      metadata: { content: promptText, status: "success", fontSize: 13, ...tag },
-    };
+    const shotText = seg.shot_prompt || `分镜 ${seg.index} · ${seg.start.toFixed(1)}-${seg.end.toFixed(1)}s\n（分镜提示词生成失败，可点工具栏重跑）`;
+    const shotH = Math.min(620, 160 + Math.ceil(shotText.length / 34) * 17);
 
-    const cards: Array<Record<string, unknown>> = [promptNode];
-    let x = baseX + promptW + cardGap;
+    // 每张卡先按「行首对齐」攒好，宽高确定后再统一算这一行的位置
+    type Draft = { node: Record<string, unknown>; width: number; height: number };
+    const drafts: Draft[] = [
+      {
+        node: {
+          id: `seg-prompt-${stamp}`,
+          type: "text",
+          title: `片段${seg.index}提示词`,
+          metadata: { content: promptText, status: "success", fontSize: 13, ...tag },
+        },
+        width: promptW,
+        height: promptH,
+      },
+    ];
 
     if (seg.frame_path) {
       try {
         const blob = await fetchResultBlob(seg.frame_path);
         const stored = await putImageAsset(blob, "image/jpeg");
         const fitted = fitSize(stored.width || 768, stored.height || 768, 300);
-        cards.push({
-          id: `seg-frame-${stamp}`,
-          type: "image",
-          title: `镜${seg.index}关键帧`,
-          position: { x, y },
+        drafts.push({
+          node: {
+            id: `seg-frame-${stamp}`,
+            type: "image",
+            title: `镜${seg.index}关键帧`,
+            metadata: imageNodeMetadata(stored, { prompt: promptText, ...tag }),
+          },
           width: fitted.width,
           height: fitted.height,
-          metadata: imageNodeMetadata(stored, { prompt: promptText, ...tag }),
         });
-        x += fitted.width + cardGap;
       } catch (error) {
         logError("片段关键帧上传失败", error, { index: seg.index, frame_path: seg.frame_path });
       }
@@ -399,39 +446,65 @@ export async function attachSegmentGroups(
         const blob = await fetchResultBlob(seg.clip_path);
         const typed = blob.type ? blob : new Blob([blob], { type: "video/mp4" });
         const storageKey = await putMediaAsset(typed, "video/mp4");
-        cards.push({
-          id: `seg-clip-${stamp}`,
-          type: "video",
-          title: `镜${seg.index}视频`,
-          position: { x, y },
+        drafts.push({
+          node: {
+            id: `seg-clip-${stamp}`,
+            type: "video",
+            title: `镜${seg.index}视频`,
+            metadata: {
+              status: "success",
+              storageKey,
+              mimeType: "video/mp4",
+              bytes: typed.size,
+              naturalWidth: naturalW,
+              naturalHeight: naturalH,
+              ...tag,
+            },
+          },
           width: media.width,
           height: media.height,
-          metadata: {
-            status: "success",
-            storageKey,
-            mimeType: "video/mp4",
-            bytes: typed.size,
-            naturalWidth: naturalW,
-            naturalHeight: naturalH,
-            ...tag,
-          },
         });
-        x += media.width + cardGap;
       } catch (error) {
         logError("片段视频上传失败", error, { index: seg.index, clip_path: seg.clip_path });
       }
     }
 
-    const shotText = seg.shot_prompt || `分镜 ${seg.index} · ${seg.start.toFixed(1)}-${seg.end.toFixed(1)}s\n（分镜提示词生成失败，可点工具栏重跑）`;
-    const shotH = Math.min(620, 160 + Math.ceil(shotText.length / 34) * 17);
-    cards.push({
-      id: `seg-shot-${stamp}`,
-      type: "text",
-      title: `镜${seg.index}分镜`,
-      position: { x, y },
+    drafts.push({
+      node: {
+        id: `seg-shot-${stamp}`,
+        type: "text",
+        title: `镜${seg.index}分镜`,
+        metadata: { content: shotText, status: "success", fontSize: 13, ...tag },
+      },
       width: promptW,
       height: shotH,
-      metadata: { content: shotText, status: "success", fontSize: 13, ...tag },
+    });
+
+    const rowW = drafts.reduce((sum, item) => sum + item.width, 0) + cardGap * (drafts.length - 1);
+    const rowH = Math.max(...drafts.map((item) => item.height));
+    // 连分组框一起找空位：组框比成员大一圈，只看成员会算出重叠
+    const box = placeFree(
+      occupied,
+      bandX - GROUP_PAD_X,
+      rowW + GROUP_PAD_X * 2,
+      rowH + GROUP_PAD_TOP + GROUP_PAD_BOTTOM,
+      nextY,
+      cardGap,
+    );
+    const rowX = box.x + GROUP_PAD_X;
+    const rowY = box.y + GROUP_PAD_TOP;
+
+    // 同一行内卡片依次右移；位置在写入前一次算好，落盘后不再改（改位置会多一条撤销记录）
+    let offset = rowX;
+    const cards = drafts.map((item) => {
+      const card = {
+        ...item.node,
+        position: { x: offset, y: rowY },
+        width: item.width,
+        height: item.height,
+      };
+      offset += item.width + cardGap;
+      return card;
     });
 
     try {
@@ -444,7 +517,7 @@ export async function attachSegmentGroups(
       toast(`片段${seg.index}写入失败：${(error as Error)?.message || error}`, "error");
       continue;
     }
-    memberIds.push(...cards.map((node) => String(node.id)));
+    const memberIds = cards.map((node) => String((node as any).id));
 
     try {
       await ctx.transact([
@@ -458,6 +531,17 @@ export async function attachSegmentGroups(
     } catch (error) {
       logError("片段建组失败", error, { index: seg.index, memberIds });
     }
+    // 下一行从这一行下面接着排；组框和成员都算已占，后来的块不会插进来
+    occupied.push(box);
+    for (const card of cards) {
+      occupied.push({
+        x: Number((card as any).position.x),
+        y: Number((card as any).position.y),
+        width: Number((card as any).width),
+        height: Number((card as any).height),
+      });
+    }
+    nextY = box.y + box.height + cardGap;
     made += 1;
   }
   if (made > 0) toast(`已生成 ${made} 个片段分组（每组：提示词 / 关键帧 / 视频 / 分镜）`, "success");

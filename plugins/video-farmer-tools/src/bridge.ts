@@ -50,7 +50,7 @@ export function nanoid(size = 21): string {
 }
 
 /** 取最内层原因，只给网络失败兜个能看懂的文案。 */
-function errorSummary(error: unknown): string {
+export function errorSummary(error: unknown): string {
   let inner: unknown = error;
   for (let i = 0; i < 8 && inner instanceof Error && inner.cause != null; i++) inner = inner.cause;
   return (inner instanceof Error ? inner.message : String(inner)) || "网络不可用";
