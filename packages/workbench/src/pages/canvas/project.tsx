@@ -56,6 +56,8 @@ import { registerCanvasMediaImport } from "@workbench/lib/canvas/media-import";
 import { registerCanvasAssetInsert } from "@workbench/lib/canvas/asset-insert";
 import { registerCanvasNodeActions } from "@workbench/lib/canvas/node-actions";
 import { registerCanvasNodeMenus } from "@workbench/lib/canvas/node-menus";
+import { registerCanvasAssetBatchMenu, startAssetBatch } from "@workbench/lib/canvas/asset-batch-menus";
+import { pendingAssetNodes } from "@workbench/lib/canvas/asset-batch";
 import { registerCanvasNodeCreation } from "@workbench/lib/canvas/node-creation";
 import { registerCanvasCreationMenus } from "@workbench/lib/canvas/node-creation-menus";
 import { bindHostActions, hostActions } from "@workbench/lib/canvas/host-actions";
@@ -222,6 +224,25 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         setContextMenu(null);
     }), [session]);
     useLayoutEffect(() => registerCanvasNodeMenus(session), [session]);
+    useLayoutEffect(() => registerCanvasAssetBatchMenu(session), [session]);
+    // 从漫剧页带 ?run=assets 打开时自动开跑。
+    // 参数要在定时器里才抹掉：StrictMode 会把 effect 跑两遍，第一次的 cleanup 会清掉定时器，
+    // 要是提前把参数删了，第二次就再也读不到，功能直接静默失效（踩过）。
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get("run") !== "assets") return;
+            params.delete("run");
+            const query = params.toString();
+            window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+            const pending = pendingAssetNodes(session.getSnapshot().nodes).length;
+            if (!pending) return;
+            // 带参数打开就花钱，必须先问一次：恶意链接也能拼出这个地址。
+            if (!window.confirm(`即将串行生成 ${pending} 张资产图（会消耗模型额度），继续？`)) return;
+            void startAssetBatch(session);
+        }, 1500);
+        return () => window.clearTimeout(timer);
+    }, [session]);
     useLayoutEffect(() => registerCanvasNodeCreation(session), [session]);
     useLayoutEffect(() => registerCanvasClipboard(session, (available) => { hasCanvasClipboard.current = available; }), [session]);
     useLayoutEffect(() => session.on("document.committed", () => {
