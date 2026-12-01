@@ -219,7 +219,7 @@ function createPoll(signal?: AbortSignal) {
             if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
             const result = extract(await request());
             if (result !== null && result !== undefined && result !== false) return result;
-            if (performance.now() >= deadline) throw new Error("插件轮询超时，请检查调用脚本或稍后重试");
+            if (performance.now() >= deadline) throw new Error(`插件轮询超时（${Math.round(timeoutMs / 1000)} 秒），请稍后重试`);
             await sleep(intervalMs, signal);
         }
     };

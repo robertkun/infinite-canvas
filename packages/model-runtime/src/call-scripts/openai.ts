@@ -84,20 +84,25 @@ return data.data || data.images || data.results;`),
     },
     {
         id: "gt-async-image",
-        name: "GT 异步生图（无参考图走轮询，有参考图走同步编辑）",
-        description: "无参考图：POST /api/v1/model-runtime/invoke 拿 task_id，再 GET /v1/tasks/{id} 轮询进度\n有参考图：POST /v1/images/edits 同步编辑",
+        name: "GT 异步生图（提交即返回，轮询进度）",
+        description: "参考图先 /v1/files 换公网 URL\nPOST /api/v1/model-runtime/invoke 拿 task_id\nGET /v1/tasks/{id} 轮询进度（120 秒封顶）",
         logo: "/icons/openai.svg",
         invertInDark: true,
         capability: "image",
         source: createCallScriptSource("image", String.raw`const { model, prompt, images, apiKey, baseUrl, options, utils } = params;
-// 混合版生图脚本：
-//   无参考图 → 异步入口（毫秒级拿 task_id + 轮询真实进度）
-//   有参考图 → 同步编辑接口（异步入口要求参考图是公网 URL，
-//              而 /v1/files 需要 files 权限，多数 key 没开）
+// 生图统一走异步任务：提交即拿 task_id，再轮询 GET /v1/tasks/{id} 读真实进度。
+// 参考图先经 /v1/files 换成公网地址（异步入口只收 URL）；上传不成功就回退到
+// 同步的 /v1/images/edits，保证没有 files 权限的 key 也能出图。
 const { size, count, quality, background } = options;
 const root = String(baseUrl || "").replace(/\/+$/, "");
 if (!root) throw new Error("渠道没配置 baseUrl");
 const auth = { Authorization: "Bearer " + apiKey };
+// axios 的原文是「timeout of 60000ms exceeded」，换成能看懂的秒数
+const friendly = (error, seconds) => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timeout of \d+ms exceeded/i.test(message)) return new Error("上游 " + seconds + " 秒没有响应，已中止（可重试）");
+    return error;
+};
 if (size) {
     const [width, height] = size.split("x").map(Number);
     if (
@@ -115,42 +120,92 @@ if (size) {
         throw new Error("unsupported image size");
     }
 }
-const fields = { model, prompt, n: count, output_format: "png" };
-if (size) fields.size = size;
-if (quality) fields.quality = quality;
-if (background) fields.background = background;
-const pickUrls = (data) => {
-    const list = data?.data || data?.images || data?.results || [];
-    const urls = list.map((item) => (typeof item === "string" ? item : item && (item.url || (item.b64_json ? "data:image/png;base64," + item.b64_json : "")))).filter(Boolean);
+// 网关的多模型入口要求 params 里也带 model（只给 model_id 在 edit 时报「缺少 model 字段」）
+const params0 = { model, prompt, n: count, output_format: "png" };
+if (size) params0.size = size;
+if (quality) params0.quality = quality;
+if (background) params0.background = background;
+
+// 1) 参考图 → 公网 URL。失败返回空数组，交给同步编辑兜底。
+const uploadRefs = async () => {
+    const urls = [];
+    for (const image of images) {
+        const form = new FormData();
+        form.append("file", await utils.toBlob(image), "ref.png");
+        form.append("purpose", "reference");
+        // 2MB 的参考图上传要十几秒，别用 20 秒卡它
+        let uploaded;
+        try {
+            uploaded = await utils.request({ method: "post", url: root + "/v1/files", headers: auth, data: form, timeout: 120000 });
+        } catch (error) {
+            throw friendly(error, 120);
+        }
+        const url = uploaded?.url || uploaded?.data?.url || uploaded?.URL || "";
+        if (!url) throw new Error("参考图上传没拿到 url：" + JSON.stringify(uploaded).slice(0, 160));
+        urls.push(url);
+    }
     return urls;
 };
+let attachments = [];
+let uploadNote = "";
 if (images.length) {
-    // 同步编辑：multipart 直接带上参考图，不需要预先上传
+    try {
+        attachments = await uploadRefs();
+    } catch (error) {
+        uploadNote = error instanceof Error ? error.message : String(error);
+    }
+}
+
+// 2) 上传失败兜底：同步编辑，直接把参考图 multipart 发过去
+if (images.length && !attachments.length) {
     const form = new FormData();
-    for (const [key, value] of Object.entries(fields)) form.set(key, String(value));
+    for (const [key, value] of Object.entries(params0)) form.set(key, String(value));
     const field = images.length > 1 ? "image[]" : "image";
     for (const image of images) form.append(field, await utils.toBlob(image), "ref.png");
-    const data = await utils.request({ method: "post", url: utils.http.url("/images/edits"), headers: auth, data: form, timeout: 60000 });
+    let data;
+    try {
+        data = await utils.request({ method: "post", url: utils.http.url("/images/edits"), headers: auth, data: form, timeout: 120000 });
+    } catch (error) {
+        throw friendly(error, 120);
+    }
     if (data?.error || (data?.code !== undefined && data.code !== 0)) {
         const detail = typeof data.error === "string" ? data.error : data.error?.message || data.message;
         throw new Error(detail ? "image edit failed: " + detail : "image edit failed");
     }
-    const urls = pickUrls(data);
+    const list = data?.data || data?.images || data?.results || [];
+    const urls = list.map((item) => (typeof item === "string" ? item : item && (item.url || (item.b64_json ? "data:image/png;base64," + item.b64_json : "")))).filter(Boolean);
     if (!urls.length) throw new Error("编辑接口没有返回图片");
+    utils.onDelta?.("走同步编辑（参考图上传不可用：" + uploadNote.slice(0, 60) + "）");
     return urls.map((url) => ({ url }));
 }
-// 异步生成：提交后拿 task_id，再轮询 /v1/tasks/{id}
-const submit = await utils.request({
-    method: "post",
-    url: root + "/api/v1/model-runtime/invoke",
-    headers: auth,
-    data: { model_id: model, modality: "image", operation: "generate", params: { prompt, n: count, ...(size ? { size } : {}), ...(quality ? { quality } : {}) } },
-    timeout: 20000,
-});
+
+// 3) 异步提交
+let submit;
+try {
+    submit = await utils.request({
+        method: "post",
+        url: root + "/api/v1/model-runtime/invoke",
+        headers: auth,
+        data: {
+            model_id: model,
+            modality: "image",
+            operation: attachments.length ? "edit" : "generate",
+            params: params0,
+            ...(attachments.length ? { attachments } : {}),
+        },
+        timeout: 30000,
+    });
+} catch (error) {
+    throw friendly(error, 30);
+}
 const taskId = submit?.task_id || submit?.taskId || submit?.data?.task_id || submit?.id || "";
 if (!taskId) throw new Error("提交后没拿到 task_id：" + JSON.stringify(submit).slice(0, 200));
-const done = await utils.poll(
-    () => utils.request({ url: root + "/v1/tasks/" + encodeURIComponent(taskId), headers: auth, timeout: 30000 }),
+
+// 4) 轮询进度（写进任务快照，画布上能看到）
+let done;
+try {
+done = await utils.poll(
+    () => utils.request({ url: root + "/v1/tasks/" + encodeURIComponent(taskId), headers: auth, timeout: 15000 }),
     (task) => {
         if (!task) return null;
         if (task.status === "failed") throw new Error("生图失败：" + (task.error || task.error_code || "unknown"));
@@ -161,8 +216,11 @@ const done = await utils.poll(
         utils.onDelta?.("上游：" + pct + (stageZh[task.stage] || task.stage || "处理中"));
         return null;
     },
-    { intervalMs: 2500, timeoutMs: 60000 },
+    { intervalMs: 2500, timeoutMs: 120000 },
 );
+} catch (error) {
+    throw friendly(error, 120);
+}
 const urls = (done.data || []).map((item) => (typeof item === "string" ? item : item && item.url)).filter(Boolean);
 if (!urls.length && done.result_url) urls.push(done.result_url);
 if (!urls.length) throw new Error("任务完成但没有图片地址");
