@@ -315,15 +315,31 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
 
     useEffect(() => {
         if (models.tasks) {
-            for (const node of nodesRef.current) {
+            const restoreNode = (node: CanvasNodeData, notify: boolean) => {
                 const bindings = node.metadata?.tasks?.filter((binding) => isCanvasTaskBinding(projectId, node, binding));
-                if (!bindings?.length) continue;
+                if (!bindings?.length) return;
+                // 已有进行中的请求在等这个任务，别抢它的观察权（否则两边会互相判成 MODEL_TASK_CONFLICT）。
+                const active = generationRequestsRef.current.get(node.id);
+                if (active && !active.controller.signal.aborted) return;
                 const controller = startGenerationRequest(node.id, bindings[0].sourceId);
                 void task.restore({ ...node, metadata: { ...node.metadata, tasks: bindings } }, controller).catch((error) => {
-                    if (!controller.signal.aborted) toast.error(generationErrorMessage(error), workbenchMessageOptions.error);
+                    if (notify && !controller.signal.aborted && !session.signal.aborted) toast.error(generationErrorMessage(error), workbenchMessageOptions.error);
                 }).finally(() => finishGenerationRequest(node.id, controller));
-            }
-            return;
+            };
+            const restorePending = (notify: boolean) => {
+                for (const node of session.getSnapshot().nodes) {
+                    if (notify || node.metadata?.status === NODE_STATUS_LOADING) restoreNode(node, notify);
+                }
+            };
+            restorePending(true);
+            // 生成请求的界面 scope（提示词面板、节点工具栏、参考图）会在点画布/换节点时结束，
+            // 但任务已经提交到模型服务，仍会继续跑完。定期把这批「还在 loading、却没人等」的任务接回结果，
+            // 免得节点一直卡在「生成中」，要刷新页面才恢复。
+            const timer = window.setInterval(() => {
+                if (session.signal.aborted) return;
+                restorePending(false);
+            }, 8000);
+            return () => window.clearInterval(timer);
         }
         const recover = () => {
             for (const node of session.getSnapshot().nodes) {
