@@ -8,6 +8,7 @@ import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { CanvasResourceMentionTextarea } from "../canvas-resource-mention-textarea";
 import { CanvasNodeBatchFrame } from "../canvas-node-batch-frame";
 import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
+import { GeneratingLabel } from "./generation-timer";
 
 type TextSlot = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["texts"]>[number];
 
@@ -95,6 +96,6 @@ function TextSlotStatus({ ctx, text }: { ctx: CanvasNodeContext; text: TextSlot 
     const loading = text.status === "loading";
     return <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center" style={{ background: theme.node.fill, color: failed ? theme.node.text : theme.node.activeStroke }}>
         {failed ? <span className="text-xs leading-5">{text.errorDetails || "生成失败"}</span> : loading ? <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} /> : <span className="text-xs">没有返回内容</span>}
-        {loading ? <span className="text-[10px] tracking-[0.2em]">生成中</span> : null}
+        {loading ? <GeneratingLabel nodeKey={`text:${ctx.node.id}:${text.id}`} active /> : null}
     </div>;
 }

@@ -17,6 +17,7 @@ import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { loadImagePreview, previewUrlFor, subscribeImagePreviews, getImagePreviewRevision } from "@workbench/services/image-storage";
 import { CanvasNodeBatchFrame } from "../canvas-node-batch-frame";
 import { buildImageSlotCopy, buildImageSlotRemoval, buildImageSlotSelection } from "./image-transactions";
+import { GeneratingLabel } from "./generation-timer";
 
 type ImageSlot = NonNullable<NonNullable<ReadonlyCanvasNode["metadata"]>["images"]>[number];
 const selectionColor = "var(--canvas-node-activeStroke, #2f80ff)";
@@ -67,7 +68,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     if (!isBatchRoot && node.metadata?.status === "loading") content = (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
-            <span className="text-[10px] tracking-[0.2em]">生成中</span>
+            <GeneratingLabel nodeKey={`image:${node.id}`} active />
         </div>
     );
     else if (!isBatchRoot && node.metadata?.status === "error") content = (
@@ -222,7 +223,7 @@ function ImageSlotStatus({ image }: { image?: ImageSlot }) {
     return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center" style={{ background: theme.node.fill, color: failed ? theme.node.text : theme.node.activeStroke }}>
             {failed ? <span className="text-xs leading-5">{image.errorDetails || "生成失败"}</span> : <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />}
-            {!failed ? <span className="text-[10px] tracking-[0.2em]">生成中</span> : null}
+            {!failed ? <GeneratingLabel nodeKey={`slot:${image?.id || "unknown"}`} active /> : null}
         </div>
     );
 }

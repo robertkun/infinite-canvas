@@ -172,13 +172,13 @@ export default definePlugin({
       value: videoTool("asset", "加入我的资产", "资产", saveAsset),
     }),
     contribute(nodeTools, {
-      id: "video-farmer-tools:pose-ref",
+      id: "video-farmer-tools:portrait-ref",
       value: imageReferenceTool(
-        "pose-ref",
-        "选一个姿势作为参考图",
-        "姿势",
-        ["M12 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z", "M12 8v6", "M12 14l-3 7", "M12 14l3 7", "M6 10l6-1 6 1"],
-        "pose",
+        "portrait-ref",
+        "选一张人物作为参考图",
+        "人物",
+        ["M12 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z", "M4 22a8 8 0 0 1 16 0"],
+        "portraits",
       ),
     }),
     contribute(nodeTools, {
@@ -192,13 +192,13 @@ export default definePlugin({
       ),
     }),
     contribute(nodeTools, {
-      id: "video-farmer-tools:portrait-ref",
+      id: "video-farmer-tools:pose-ref",
       value: imageReferenceTool(
-        "portrait-ref",
-        "选一张人像作为参考图",
-        "人像",
-        ["M12 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z", "M4 22a8 8 0 0 1 16 0"],
-        "portraits",
+        "pose-ref",
+        "选一个姿态作为参考图",
+        "姿态",
+        ["M12 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z", "M12 8v6", "M12 14l-3 7", "M12 14l3 7", "M6 10l6-1 6 1"],
+        "pose",
       ),
     }),
     // 生图任务完成但节点仍 loading 时补写结果：宿主靠菜单扩展把画布实例交给插件。

@@ -4,7 +4,7 @@ import { fitSize, imageNodeMetadata, placeLeft } from "./canvas-utils";
 import { logError } from "./log";
 import { toast } from "./toast";
 
-/** 姿势 / 服装 / 人像三库都在任务台的 tools/pose-gallery，接口带 CORS。 */
+/** 人物 / 服装 / 姿态三库都在任务台的 tools/pose-gallery，接口带 CORS。 */
 type GalleryKey = "pose" | "costume" | "portrait";
 
 type GalleryItem = {
@@ -52,9 +52,9 @@ function gallerySource(label: string, key: GalleryKey): GallerySource {
 }
 
 const SOURCES = {
-  pose: gallerySource("姿势", "pose"),
+  pose: gallerySource("姿态", "pose"),
   works: gallerySource("服装", "costume"),
-  portraits: gallerySource("人像", "portrait"),
+  portraits: gallerySource("人物", "portrait"),
 } as const;
 
 type SourceKey = keyof typeof SOURCES;
