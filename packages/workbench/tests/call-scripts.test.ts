@@ -687,10 +687,9 @@ const videoFixtures: VideoFixture[] = [
                     model: "test-model",
                     prompt: "测试提示词",
                     mode: "text-to-video",
-                    duration: 5,
+                    duration: 10,
                     resolution: "720p",
                     aspect_ratio: "16:9",
-                    mute_voice: false,
                 },
                 response: { id: "task-1", task_id: "task-1", status: "pending" },
             }],
@@ -913,7 +912,7 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
 // MU Video：扁平提交入口按素材切换模式，时长对齐到服务支持的档位。
 const mu = fixtures.find((fixture) => fixture.id === "mu-video")!;
 const muCreate = mu.cases[0].steps[0];
-const muData = { model: "test-model", prompt: "测试提示词", mode: "text-to-video", duration: 5, resolution: "720p", aspect_ratio: "16:9", mute_voice: false };
+const muData = { model: "test-model", prompt: "测试提示词", mode: "text-to-video", duration: 10, resolution: "720p", aspect_ratio: "16:9" };
 const muUpload = (response: unknown): Step => ({
     method: "post", url: root + "/v1/files", headers: bearer,
     data: [["file", { name: "reference.png", type: "image/png", text: "image" }]],
@@ -921,25 +920,15 @@ const muUpload = (response: unknown): Step => ({
 });
 const muCases: { name: string; input?: Input; data?: Record<string, unknown>; upload?: unknown; steps?: Step[]; result?: unknown; error?: RegExp }[] = [
     { name: "时长按 MU 支持的档位向下取整", input: { options: { seconds: "12" } }, data: { duration: 10 } },
-    { name: "不足最短档位时按 5 秒提交", input: { options: { seconds: "4" } }, data: { duration: 5 } },
+    { name: "不足最短档位时按 10 秒提交", input: { options: { seconds: "4" } }, data: { duration: 10 } },
     { name: "不支持的画幅回落 16:9", input: { options: { ratio: "21:9" } }, data: { aspect_ratio: "16:9" } },
-    { name: "关闭声音时静音", input: { options: { generateAudio: false } }, data: { mute_voice: true } },
-    { name: "单图首帧", input: { images: [imageUrl] }, data: { mode: "first-frame", images: [imageUrl] } },
-    { name: "两图首尾帧", input: { images: [imageUrl, lastImageUrl] }, data: { mode: "first-last", images: [imageUrl, lastImageUrl] } },
+    { name: "关闭声音也不发送静音字段", input: { options: { generateAudio: false } }, data: {} },
+    { name: "单图走参考", input: { images: [imageUrl] }, data: { mode: "reference", images: [imageUrl] } },
+    { name: "两图即使选首尾帧也走参考", input: { images: [imageUrl, lastImageUrl] }, data: { mode: "reference", images: [imageUrl, lastImageUrl] } },
     { name: "两图参考模式", input: { images: [imageUrl, lastImageUrl], options: { mode: "reference" } }, data: { mode: "reference", images: [imageUrl, lastImageUrl] } },
     { name: "三图参考", input: { images: [imageUrl, lastImageUrl, imageUrl] }, data: { mode: "reference", images: [imageUrl, lastImageUrl, imageUrl] } },
-    { name: "本地图片先换公网地址", input: { images: ["blob:image"] }, upload: { url: "https://cdn.example/uploaded.png" }, data: { mode: "first-frame", images: ["https://cdn.example/uploaded.png"] } },
-    { name: "文件接口不可用时内联提交", input: { images: ["blob:image"] }, upload: new Error("upload failed"), data: { mode: "first-frame", images: [imageData] } },
-    {
-        name: "参考视频续写，不发送画幅与时长",
-        input: { videos: [videoUrl] },
-        steps: [{ ...muCreate, data: { model: "test-model", prompt: "测试提示词", mode: "extend", videos: [videoUrl] } }],
-    },
-    {
-        name: "续写可带一张首帧",
-        input: { videos: [videoUrl], images: [imageUrl] },
-        steps: [{ ...muCreate, data: { model: "test-model", prompt: "测试提示词", mode: "extend", images: [imageUrl], videos: [videoUrl] } }],
-    },
+    { name: "本地图片先换公网地址", input: { images: ["blob:image"] }, upload: { url: "https://cdn.example/uploaded.png" }, data: { mode: "reference", images: ["https://cdn.example/uploaded.png"] } },
+    { name: "文件接口不可用时内联提交", input: { images: ["blob:image"] }, upload: new Error("upload failed"), data: { mode: "reference", images: [imageData] } },
     { name: "优先使用 task_id", input: {}, steps: [{ ...muCreate, response: { id: "ignored", task_id: "task-2" } }], result: { id: "task-2" } },
     { name: "缺少任务号时不返回成功", steps: [{ ...muCreate, response: { status: "pending" } }], error: /video request failed/ },
 ];
@@ -958,8 +947,8 @@ for (const sample of muCases) {
 for (const input of [
     { audios: [audioUrl] },
     { images: [imageUrl, lastImageUrl, imageUrl, lastImageUrl, imageUrl] },
-    { videos: [videoUrl, videoUrl] },
-    { videos: [videoUrl], images: [imageUrl, lastImageUrl] },
+    { videos: [videoUrl] },
+    { videos: [videoUrl], images: [imageUrl] },
 ]) {
     mu.cases.push({ name: "拒绝超出 MU 支持的素材组合", input, steps: [], error: /SCRIPT_VIDEO_REFERENCES_UNSUPPORTED/ });
 }

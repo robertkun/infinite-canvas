@@ -108,7 +108,7 @@ Chat Completions 音频需使用支持音频输出的模型。脚本请求 `moda
 | Vidu | `/ent/v2/text2video`、`img2video`、`start-end2video`、`reference2video` | 按图片数量和参考模式选择路径；使用 Token 鉴权 |
 | MiniMax | `/v1/video_generation` | 海螺 01 / 02 / 2.3；首尾帧能力取决于具体模型，不适用于 H3 v2 路径 |
 | Grok 生成 | `/v1/videos/generations` | 文生、图生、多图参考；首尾帧需 `grok-imagine-video-1.5`，音频文件参考需额外权限 |
-| MU Video | `/v1/videos/generations` | 皮皮虾AI；文生、首帧、首尾帧、最多四图参考或参考视频续写，使用 `GET /v1/tasks/{id}` 查询 |
+| MU Video | `/v1/videos/generations` | 皮皮虾AI；文生或 1–4 张参考图，时长 10–60 秒，使用 `GET /v1/tasks/{id}` 查询 |
 
 Wan 只选择「Wan 协议视频」：`kf2v` 模型使用首尾帧字段，`s2v` 模型使用图片与音频字段；Wan 3.0、Wan 2.7 的 `i2v` / `r2v` 使用 `input.media`，其中 `r2v` 的图片按参考素材提交。Wan 2.7 `t2v` 使用分辨率与比例，其他文生型号沿用尺寸字段。脚本不替换所选模型。格式参考[万相 3.0](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)、[Wan 2.7 图生](https://www.alibabacloud.com/help/en/model-studio/image-to-video-general-api-reference)、[文生](https://www.alibabacloud.com/help/en/model-studio/text-to-video-api-reference)和[首尾帧](https://help.aliyun.com/zh/model-studio/legacy-image-to-video-by-first-and-last-frame-api-reference)文档。
 
@@ -133,9 +133,9 @@ Seedance 参数参考[火山方舟视频生成文档](https://console.volcengine
 
 渠道地址填写皮皮虾AI 网关根地址，密钥填该站点的 API Key，模型名称用 `mu-video`，调用方式选「MU Video 协议视频」。
 
-脚本通过 `POST /v1/videos/generations` 提交扁平 JSON（参数放顶层）：`model`、`prompt`、`mode`，非续写模式再提交 `duration`、`resolution`、`aspect_ratio`、`mute_voice`。模式按参考素材选择：没有图片时文生，单图首帧，首尾帧两张图使用 `first-last`，其余（含「全能参考」）使用 `reference` 且最多四张图；连接一段参考视频时使用 `extend`，最多再带一张首帧。
+脚本通过 `POST /v1/videos/generations` 提交扁平 JSON（参数放顶层）：`model`、`prompt`、`mode`、`duration`、`resolution`、`aspect_ratio`。模式只有文生和参考生两种：没有图片时 `text-to-video`；有 1–4 张图片时统一使用 `reference`，画布里的「首尾帧」也按参考图提交。
 
-MU 只接受 5、10、20、30、40、50、60 秒，脚本按用户选择的秒数向下取整提交；比例只接受 `16:9`、`9:16`、`1:1`、`4:3`、`3:4`，其他比例回落 `16:9`；分辨率固定 `720p`，声音开关映射到 `mute_voice`。音频参考、多段参考视频以及超过四张图片会被明确提示不支持，不会静默丢弃素材。
+皮皮虾AI 的 MU 渠道只支持 10、20、30、40、50、60 秒，脚本按用户选择的秒数向下取整，不足 10 秒按 10 秒提交；比例只接受 `16:9`、`9:16`、`1:1`、`4:3`、`3:4`，其他比例回落 `16:9`；分辨率固定 `720p`。该渠道不接受参考视频（续写）、首帧/首尾帧模式和静音参数，所以音频参考、参考视频以及超过四张图片会明确提示不支持，声音开关不生效，不会静默丢弃素材。
 
 本地素材先通过 `POST /v1/files` 换成公网地址，密钥没有文件权限时改用 data URL 内联提交。创建返回 `task_id`，通过 `GET /v1/tasks/{task_id}` 查询：以 `is_final` 判断终态，`status` 为 `completed` 时依次读取 `output_url`、`result_url`、`url`、`video_url`、`data[]`、`attachments[]` 和 `result.videos[]` 里的成品地址；其余终态结束任务。
 
