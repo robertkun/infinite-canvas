@@ -9,6 +9,16 @@ import type { CanvasSession } from "./canvas-session";
 
 /** 正在跑的画布 id，防止连点两下发两份付费请求。 */
 let runningProjectId: string | null = null;
+/** 已经点过「停止」的画布：当前这张出完就不再开下一张。 */
+let stopRequested = false;
+
+const stopAction = {
+    label: "停止",
+    onClick: () => {
+        stopRequested = true;
+        toast.info("当前这张出完就停，不会再开下一张。", workbenchMessageOptions.info);
+    },
+};
 
 async function runBatch(session: CanvasSession) {
     if (runningProjectId) return;
@@ -18,15 +28,22 @@ async function runBatch(session: CanvasSession) {
         return;
     }
     runningProjectId = session.projectId;
-    const toastId = toast.loading(`正在出资产图 1/${total}`, { className: workbenchMessageOptions.info.className });
+    stopRequested = false;
+    const toastId = toast.loading(`正在出资产图 1/${total}`, { className: workbenchMessageOptions.info.className, action: stopAction });
     try {
-        const result = await runAssetImageBatch(session, (progress) => {
-            toast.loading(
-                progress.phase === "start" ? `正在出资产图 ${progress.index}/${progress.total}：${progress.title}` : `已处理 ${progress.index}/${progress.total}：${progress.title}`,
-                { id: toastId, className: workbenchMessageOptions.info.className },
-            );
+        const result = await runAssetImageBatch(session, {
+            onProgress: (progress) => {
+                toast.loading(
+                    progress.phase === "start" ? `正在出资产图 ${progress.index}/${progress.total}：${progress.title}` : `已处理 ${progress.index}/${progress.total}：${progress.title}`,
+                    { id: toastId, className: workbenchMessageOptions.info.className, action: stopAction },
+                );
+            },
+            shouldStop: () => stopRequested,
         });
-        if (result.failed.length) {
+        const remaining = result.total - result.done - result.failed.length;
+        if (result.stopped) {
+            toast.info(`已停止：做完 ${result.done} 张，还剩 ${remaining} 张。再点按钮会从剩下的接着跑。`, { id: toastId, ...workbenchMessageOptions.info });
+        } else if (result.failed.length) {
             toast.warning(`资产图 ${result.done}/${result.total} 成功；失败：${result.failed.join("、")}。可以单独点开重试。`, { id: toastId, ...workbenchMessageOptions.warning });
         } else {
             toast.success(`资产图全部出完（${result.done} 张）。接着就可以出分镜图了。`, { id: toastId, ...workbenchMessageOptions.success });
@@ -36,6 +53,7 @@ async function runBatch(session: CanvasSession) {
         toast.error(`批量出图中断：${getPluginErrorMessage(error)}`, { id: toastId, ...workbenchMessageOptions.error });
     } finally {
         runningProjectId = null;
+        stopRequested = false;
     }
 }
 

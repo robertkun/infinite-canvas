@@ -10,6 +10,16 @@ import { groupBatchPlan, runGroupBatch, type GroupBatchKind } from "./group-batc
 
 /** 正在跑的组合（`groupId:kind`），防止连点两下发两份付费请求。 */
 const running = new Set<string>();
+/** 已经点过「停止」的组合：当前这个出完就不再开下一个。 */
+const stopRequests = new Set<string>();
+
+const stopAction = (key: string, name: string) => ({
+    label: "停止",
+    onClick: () => {
+        stopRequests.add(key);
+        toast.info(`${name}：当前这个出完就停，不会再开下一个。`, workbenchMessageOptions.info);
+    },
+});
 
 const KIND_LABEL: Record<GroupBatchKind, string> = { image: "图片", video: "视频" };
 const KIND_VERB: Record<GroupBatchKind, string> = { image: "出图", video: "出视频" };
@@ -26,13 +36,20 @@ async function runWithToast(ctx: CanvasNodeContext, kind: GroupBatchKind) {
         return;
     }
     running.add(key);
-    const toastId = toast.loading(`正在给${name}${KIND_VERB[kind]} 1/${plan.targets.length}`, { className: workbenchMessageOptions.info.className });
+    stopRequests.delete(key);
+    const toastId = toast.loading(`正在给${name}${KIND_VERB[kind]} 1/${plan.targets.length}`, { className: workbenchMessageOptions.info.className, action: stopAction(key, name) });
     try {
-        const result = await runGroupBatch(ctx, plan, kind, (progress) => {
-            toast.loading(`正在给${name}${KIND_VERB[kind]} ${progress.index}/${progress.total}：${progress.title}`, { id: toastId, className: workbenchMessageOptions.info.className });
+        const result = await runGroupBatch(ctx, plan, kind, {
+            onProgress: (progress) => {
+                toast.loading(`正在给${name}${KIND_VERB[kind]} ${progress.index}/${progress.total}：${progress.title}`, { id: toastId, className: workbenchMessageOptions.info.className, action: stopAction(key, name) });
+            },
+            shouldStop: () => stopRequests.has(key),
         });
         const blockedNote = result.blocked.length ? `；${result.blocked.length} 段视频因首帧没出图而跳过` : "";
-        if (result.failed.length) {
+        const remaining = result.total - result.done - result.failed.length;
+        if (result.stopped) {
+            toast.info(`${name}：已停止，做完 ${result.done} 个，还剩 ${remaining} 个。再点按钮会从剩下的接着跑。`, { id: toastId, ...workbenchMessageOptions.info });
+        } else if (result.failed.length) {
             toast.warning(`${name}：${result.done}/${result.total} 成功，失败 ${result.failed.length} 个${blockedNote}。可以单独点开重试。`, { id: toastId, ...workbenchMessageOptions.warning });
         } else {
             toast.success(`${name}的${KIND_LABEL[kind]}全部生成完（${result.done} 个）${blockedNote}。`, { id: toastId, ...workbenchMessageOptions.success });
@@ -42,6 +59,7 @@ async function runWithToast(ctx: CanvasNodeContext, kind: GroupBatchKind) {
         toast.error(`${KIND_VERB[kind]}中断：${getPluginErrorMessage(error)}`, { id: toastId, ...workbenchMessageOptions.error });
     } finally {
         running.delete(key);
+        stopRequests.delete(key);
     }
 }
 

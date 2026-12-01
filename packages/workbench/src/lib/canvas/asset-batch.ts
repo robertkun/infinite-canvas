@@ -51,9 +51,12 @@ export function pendingAssetNodes(nodes: readonly AssetNodeLike[]) {
  * 必须串行：`nodeGenerate` 会等到这一张出完才 resolve，串起来跑才不会一次性把
  * 十几个付费请求全发出去；单张失败不拖垮整批，最后汇总告诉用户哪几张没成。
  */
-export async function runAssetImageBatch(session: CanvasSession, onProgress?: (progress: AssetBatchProgress) => void) {
+export async function runAssetImageBatch(
+    session: CanvasSession,
+    hooks: { onProgress?: (progress: AssetBatchProgress) => void; shouldStop?: () => boolean } = {},
+) {
     const targets = pendingAssetNodes(session.getSnapshot().nodes);
-    if (!targets.length) return { total: 0, done: 0, failed: [] as string[] };
+    if (!targets.length) return { total: 0, done: 0, failed: [] as string[], stopped: false };
     const options = {
         session,
         scope: Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal }),
@@ -61,20 +64,26 @@ export async function runAssetImageBatch(session: CanvasSession, onProgress?: (p
     };
     const failed: string[] = [];
     let done = 0;
+    let stopped = false;
     for (const [index, node] of targets.entries()) {
         const title = node.title || node.id;
         session.signal.throwIfAborted();
-        onProgress?.({ index: index + 1, total: targets.length, title, phase: "start" });
+        // 只中断「下一个」：正在出的这张等它出完再收手。
+        if (hooks.shouldStop?.()) {
+            stopped = true;
+            break;
+        }
+        hooks.onProgress?.({ index: index + 1, total: targets.length, title, phase: "start" });
         try {
             await executeCommand(nodeGenerate, { nodeId: node.id, mode: "image", prompt: node.metadata?.prompt ?? "" }, options);
             done += 1;
-            onProgress?.({ index: index + 1, total: targets.length, title, phase: "done" });
+            hooks.onProgress?.({ index: index + 1, total: targets.length, title, phase: "done" });
         } catch (error) {
             if (session.signal.aborted) throw error;
             console.error("[canvas] asset batch failed", title, error, getPluginErrorMessage(error));
             failed.push(title);
-            onProgress?.({ index: index + 1, total: targets.length, title, phase: "failed" });
+            hooks.onProgress?.({ index: index + 1, total: targets.length, title, phase: "failed" });
         }
     }
-    return { total: targets.length, done, failed };
+    return { total: targets.length, done, failed, stopped };
 }

@@ -83,12 +83,24 @@ export type GroupBatchProgress = { index: number; total: number; title: string }
  * 串行是因为 nodeGenerate 会等到这一张/这一段真正完成才 resolve，
  * 一次发十几个请求既不礼貌也容易撞模型并发上限。
  */
-export async function runGroupBatch(ctx: CanvasNodeContext, plan: GroupBatchPlan, kind: GroupBatchKind, onProgress?: (progress: GroupBatchProgress) => void) {
+export async function runGroupBatch(
+    ctx: CanvasNodeContext,
+    plan: GroupBatchPlan,
+    kind: GroupBatchKind,
+    options: { onProgress?: (progress: GroupBatchProgress) => void; shouldStop?: () => boolean } = {},
+) {
     const failed: string[] = [];
     let done = 0;
+    let stopped = false;
     for (const [index, target] of plan.targets.entries()) {
         ctx.scope.signal.throwIfAborted();
-        onProgress?.({ index: index + 1, total: plan.targets.length, title: target.title });
+        // 只中断「下一个」：正在跑的这一张/这一段等它出完再收手，
+        // 半路掐断会留下一个状态不明、可能已经计费的节点。
+        if (options.shouldStop?.()) {
+            stopped = true;
+            break;
+        }
+        options.onProgress?.({ index: index + 1, total: plan.targets.length, title: target.title });
         try {
             await ctx.commands.execute(nodeGenerate, { nodeId: target.id, mode: kind, prompt: target.prompt }, { scope: ctx.scope });
             done += 1;
@@ -98,5 +110,5 @@ export async function runGroupBatch(ctx: CanvasNodeContext, plan: GroupBatchPlan
             failed.push(target.title);
         }
     }
-    return { done, failed, total: plan.targets.length, blocked: plan.blocked };
+    return { done, failed, total: plan.targets.length, blocked: plan.blocked, stopped };
 }
