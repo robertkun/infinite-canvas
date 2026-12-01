@@ -58,6 +58,7 @@ import { registerCanvasNodeActions } from "@workbench/lib/canvas/node-actions";
 import { registerCanvasNodeMenus } from "@workbench/lib/canvas/node-menus";
 import { registerCanvasAssetBatchMenu, startAssetBatch } from "@workbench/lib/canvas/asset-batch-menus";
 import { pendingAssetNodes } from "@workbench/lib/canvas/asset-batch";
+import { registerCanvasGroupBatchTools } from "@workbench/lib/canvas/group-batch-menus";
 import { registerCanvasNodeCreation } from "@workbench/lib/canvas/node-creation";
 import { registerCanvasCreationMenus } from "@workbench/lib/canvas/node-creation-menus";
 import { bindHostActions, hostActions } from "@workbench/lib/canvas/host-actions";
@@ -225,6 +226,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     }), [session]);
     useLayoutEffect(() => registerCanvasNodeMenus(session), [session]);
     useLayoutEffect(() => registerCanvasAssetBatchMenu(session), [session]);
+    useLayoutEffect(() => registerCanvasGroupBatchTools(), []);
     // 从漫剧页带 ?run=assets 打开时自动开跑。
     // 参数要在定时器里才抹掉：StrictMode 会把 effect 跑两遍，第一次的 cleanup 会清掉定时器，
     // 要是提前把参数删了，第二次就再也读不到，功能直接静默失效（踩过）。
