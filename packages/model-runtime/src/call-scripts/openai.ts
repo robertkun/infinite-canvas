@@ -83,6 +83,92 @@ if (data.error || (data.code !== undefined && data.code !== 0)) {
 return data.data || data.images || data.results;`),
     },
     {
+        id: "gt-async-image",
+        name: "GT 异步生图（无参考图走轮询，有参考图走同步编辑）",
+        description: "无参考图：POST /api/v1/model-runtime/invoke 拿 task_id，再 GET /v1/tasks/{id} 轮询进度\n有参考图：POST /v1/images/edits 同步编辑",
+        logo: "/icons/openai.svg",
+        invertInDark: true,
+        capability: "image",
+        source: createCallScriptSource("image", String.raw`const { model, prompt, images, apiKey, baseUrl, options, utils } = params;
+// 混合版生图脚本：
+//   无参考图 → 异步入口（毫秒级拿 task_id + 轮询真实进度）
+//   有参考图 → 同步编辑接口（异步入口要求参考图是公网 URL，
+//              而 /v1/files 需要 files 权限，多数 key 没开）
+const { size, count, quality, background } = options;
+const root = String(baseUrl || "").replace(/\/+$/, "");
+if (!root) throw new Error("渠道没配置 baseUrl");
+const auth = { Authorization: "Bearer " + apiKey };
+if (size) {
+    const [width, height] = size.split("x").map(Number);
+    if (
+        !Number.isInteger(width) ||
+        !Number.isInteger(height) ||
+        width <= 0 ||
+        height <= 0 ||
+        width % 16 ||
+        height % 16 ||
+        Math.max(width, height) > 3840 ||
+        Math.max(width, height) / Math.min(width, height) > 3 ||
+        width * height < 655360 ||
+        width * height > 8294400
+    ) {
+        throw new Error("unsupported image size");
+    }
+}
+const fields = { model, prompt, n: count, output_format: "png" };
+if (size) fields.size = size;
+if (quality) fields.quality = quality;
+if (background) fields.background = background;
+const pickUrls = (data) => {
+    const list = data?.data || data?.images || data?.results || [];
+    const urls = list.map((item) => (typeof item === "string" ? item : item && (item.url || (item.b64_json ? "data:image/png;base64," + item.b64_json : "")))).filter(Boolean);
+    return urls;
+};
+if (images.length) {
+    // 同步编辑：multipart 直接带上参考图，不需要预先上传
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.set(key, String(value));
+    const field = images.length > 1 ? "image[]" : "image";
+    for (const image of images) form.append(field, await utils.toBlob(image), "ref.png");
+    const data = await utils.request({ method: "post", url: utils.http.url("/images/edits"), headers: auth, data: form, timeout: 60000 });
+    if (data?.error || (data?.code !== undefined && data.code !== 0)) {
+        const detail = typeof data.error === "string" ? data.error : data.error?.message || data.message;
+        throw new Error(detail ? "image edit failed: " + detail : "image edit failed");
+    }
+    const urls = pickUrls(data);
+    if (!urls.length) throw new Error("编辑接口没有返回图片");
+    return urls.map((url) => ({ url }));
+}
+// 异步生成：提交后拿 task_id，再轮询 /v1/tasks/{id}
+const submit = await utils.request({
+    method: "post",
+    url: root + "/api/v1/model-runtime/invoke",
+    headers: auth,
+    data: { model_id: model, modality: "image", operation: "generate", params: { prompt, n: count, ...(size ? { size } : {}), ...(quality ? { quality } : {}) } },
+    timeout: 20000,
+});
+const taskId = submit?.task_id || submit?.taskId || submit?.data?.task_id || submit?.id || "";
+if (!taskId) throw new Error("提交后没拿到 task_id：" + JSON.stringify(submit).slice(0, 200));
+const done = await utils.poll(
+    () => utils.request({ url: root + "/v1/tasks/" + encodeURIComponent(taskId), headers: auth, timeout: 30000 }),
+    (task) => {
+        if (!task) return null;
+        if (task.status === "failed") throw new Error("生图失败：" + (task.error || task.error_code || "unknown"));
+        if (task.is_final) return task;
+        // 上游跑的时候 progress 常为 null，只有 stage 有意义，别显示成「?%」
+        const stageZh = { queued: "排队中", pending: "排队中", processing: "生成中", reviewing: "审核中", delivered: "已交付" };
+        const pct = task.progress === null || task.progress === undefined || task.progress === "" ? "" : String(task.progress) + "% · ";
+        utils.onDelta?.("上游：" + pct + (stageZh[task.stage] || task.stage || "处理中"));
+        return null;
+    },
+    { intervalMs: 2500, timeoutMs: 60000 },
+);
+const urls = (done.data || []).map((item) => (typeof item === "string" ? item : item && item.url)).filter(Boolean);
+if (!urls.length && done.result_url) urls.push(done.result_url);
+if (!urls.length) throw new Error("任务完成但没有图片地址");
+return urls.map((url) => ({ url }));`),
+    },
+    {
         id: "openai-text",
         name: "Responses 协议文本",
         description: "POST /v1/responses",
