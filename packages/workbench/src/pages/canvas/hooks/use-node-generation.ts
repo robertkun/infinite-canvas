@@ -372,7 +372,9 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 const imageConfig = fixedRatio ? { ...generationConfig, size: computeMediaSize(scale === "auto" ? "2k" : scale, fixedRatio) } : generationConfig;
                 const context = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, fullPrompt, commandContext.scope);
                 setRunningNodeId(nodeId);
-                const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([commandContext.signal, context.signal]));
+                // 提示词面板的 scope 在点画布、换节点时会结束；生成已经提交给模型服务，
+                // 不能跟着界面收起一起中止，否则节点会停在「生成中」，要刷新页面才接回结果。
+                const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), context.signal);
                 generationRequestsRef.current.get(nodeId)!.mediaTarget = { type: sourceNode.type, revision: session.getSnapshot().revision };
                 let accepted = false;
                 try {
@@ -412,7 +414,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const rootId = target.id;
             const effectivePrompt = generationContext.prompt;
             setRunningNodeId(nodeId);
-            const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([commandContext.signal, generationContext.signal, ...(sourceResource ? [sourceResource.signal] : [])]));
+            const controller = startGenerationRequest(nodeId, nodeId, nodeId, new AbortController(), AbortSignal.any([generationContext.signal, ...(sourceResource ? [sourceResource.signal] : [])]));
             const begin = (metadata: CanvasNodeMetadata) => {
                 const changes = { status: NODE_STATUS_LOADING, errorDetails: undefined, tasks: undefined, prompt: effectivePrompt, composerContent: prompt, ...metadata };
                 if (rootId === nodeId) {

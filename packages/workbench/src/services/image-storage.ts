@@ -1,4 +1,5 @@
 import { network } from "@workbench/services/network/runtime";
+import { readMediaPoster } from "@workbench/services/file-storage";
 import { storedAssetFromUrl } from "@workbench/lib/media-source";
 import { storage } from "@workbench/services/storage/runtime";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -184,6 +185,24 @@ export async function loadImagePreview(storageKey?: string) {
         if (!preview) return undefined;
         await storage.previews.setItem(storageKey, preview);
     }
+    return cachePreview(storageKey, preview);
+}
+
+/** 读取视频封面；插件直写的片段视频没有封面，按原视频补建一次后同样缓存。 */
+export async function loadVideoPreview(storageKey?: string) {
+    if (!storageKey) return undefined;
+    const cached = previewUrls.get(storageKey);
+    if (cached) return cached;
+    let preview = await storage.previews.getItem<Blob>(storageKey);
+    if (!preview) {
+        preview = await readMediaPoster(storageKey).catch(() => undefined) || null;
+        if (!preview) return undefined;
+        await storage.previews.setItem(storageKey, preview);
+    }
+    return cachePreview(storageKey, preview);
+}
+
+function cachePreview(storageKey: string, preview: Blob) {
     const url = previewUrls.get(storageKey) ?? URL.createObjectURL(preview);
     previewUrls.set(storageKey, url);
     previewRevision += 1;

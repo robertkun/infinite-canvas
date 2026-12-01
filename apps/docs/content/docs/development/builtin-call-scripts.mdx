@@ -17,7 +17,7 @@ description: 内置调用脚本覆盖的协议、渠道填写方式与限制
 
 内置脚本通过「另存修改」创建自定义副本，原脚本保持不变。自定义脚本可以继续编辑。编辑器只选择一种类型并维护一份源码，新增时默认使用选择面板中的模型类型。切换类型会更新尚未修改的初始模板，已编辑源码会保留；需要替换时使用「重置为初始模板」。保存立即影响所有引用该脚本的模型；取消保留原内容。编辑已有脚本的类型后，如果与引用它的模型用途不一致，需要为这些模型重新选择调用方式。
 
-视频脚本使用本地 `packages/workbench/public/icons/` 品牌图标。豆包、可灵、Vidu、海螺图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons/tree/8a1b2821bb768c484fe8da20c5e1838b6bf551a9/packages/static-svg/icons)，许可随资源保存在 `LICENSE-lobe-icons.txt`；万相图标使用 [Wan 官网](https://wan.video/) 的站点图标，Grok 复用项目已有资源并在深色主题下反色。
+视频脚本使用本地 `packages/workbench/public/icons/` 品牌图标，MU Video 暂无品牌图标，使用通用脚本图标。豆包、可灵、Vidu、海螺图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons/tree/8a1b2821bb768c484fe8da20c5e1838b6bf551a9/packages/static-svg/icons)，许可随资源保存在 `LICENSE-lobe-icons.txt`；万相图标使用 [Wan 官网](https://wan.video/) 的站点图标，Grok 复用项目已有资源并在深色主题下反色。
 
 各类型脚本可独立编辑、恢复和删除，不影响同服务的其他类型。使用中的脚本删除后，模型保留原选择并显示不可用；已隐藏的内置脚本可通过「恢复已隐藏的内置脚本」重新显示，完整配置备份保留隐藏状态。已提交任务继续使用提交时的脚本快照。
 
@@ -98,7 +98,7 @@ Chat Completions 音频需使用支持音频输出的模型。脚本请求 `moda
 
 ## 视频协议
 
-内置视频共 11 个独立脚本，源码位于 `packages/model-runtime/src/call-scripts/`。同一协议的生成模式合并为一个条目，按模型与参考素材选择；每个条目可单独编辑和导出，导出的源码可独立运行。
+内置视频共 12 个独立脚本，源码位于 `packages/model-runtime/src/call-scripts/`。同一协议的生成模式合并为一个条目，按模型与参考素材选择；每个条目可单独编辑和导出，导出的源码可独立运行。
 
 | 协议 | 创建路径（原生） | 素材与模型要求 |
 | --- | --- | --- |
@@ -108,6 +108,7 @@ Chat Completions 音频需使用支持音频输出的模型。脚本请求 `moda
 | Vidu | `/ent/v2/text2video`、`img2video`、`start-end2video`、`reference2video` | 按图片数量和参考模式选择路径；使用 Token 鉴权 |
 | MiniMax | `/v1/video_generation` | 海螺 01 / 02 / 2.3；首尾帧能力取决于具体模型，不适用于 H3 v2 路径 |
 | Grok 生成 | `/v1/videos/generations` | 文生、图生、多图参考；首尾帧需 `grok-imagine-video-1.5`，音频文件参考需额外权限 |
+| MU Video | `/v1/videos/generations` | 皮皮虾AI；文生、首帧、首尾帧、最多四图参考或参考视频续写，使用 `GET /v1/tasks/{id}` 查询 |
 
 Wan 只选择「Wan 协议视频」：`kf2v` 模型使用首尾帧字段，`s2v` 模型使用图片与音频字段；Wan 3.0、Wan 2.7 的 `i2v` / `r2v` 使用 `input.media`，其中 `r2v` 的图片按参考素材提交。Wan 2.7 `t2v` 使用分辨率与比例，其他文生型号沿用尺寸字段。脚本不替换所选模型。格式参考[万相 3.0](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)、[Wan 2.7 图生](https://www.alibabacloud.com/help/en/model-studio/image-to-video-general-api-reference)、[文生](https://www.alibabacloud.com/help/en/model-studio/text-to-video-api-reference)和[首尾帧](https://help.aliyun.com/zh/model-studio/legacy-image-to-video-by-first-and-last-frame-api-reference)文档。
 
@@ -127,6 +128,16 @@ Kling 只选择「Kling 协议视频」，由是否连接图片决定创建路�
 时长、比例、分辨率、素材组合按所选模型填写。脚本不擅自替换模型、不自动降档、不重试创建请求；未新增轮询时限。未知、失败、取消、过期或无成品的终态不会当作生成成功。通用视频设置不能表达的专用参数，可在独立脚本中按服务文档调整。
 
 Seedance 参数参考[火山方舟视频生成文档](https://console.volcengine.com/ark/region%3Acn-beijing/docs/create-video-generation-task-api)。
+
+## 使用 MU Video
+
+渠道地址填写皮皮虾AI 网关根地址，密钥填该站点的 API Key，模型名称用 `mu-video`，调用方式选「MU Video 协议视频」。
+
+脚本通过 `POST /v1/videos/generations` 提交扁平 JSON（参数放顶层）：`model`、`prompt`、`mode`，非续写模式再提交 `duration`、`resolution`、`aspect_ratio`、`mute_voice`。模式按参考素材选择：没有图片时文生，单图首帧，首尾帧两张图使用 `first-last`，其余（含「全能参考」）使用 `reference` 且最多四张图；连接一段参考视频时使用 `extend`，最多再带一张首帧。
+
+MU 只接受 5、10、20、30、40、50、60 秒，脚本按用户选择的秒数向下取整提交；比例只接受 `16:9`、`9:16`、`1:1`、`4:3`、`3:4`，其他比例回落 `16:9`；分辨率固定 `720p`，声音开关映射到 `mute_voice`。音频参考、多段参考视频以及超过四张图片会被明确提示不支持，不会静默丢弃素材。
+
+本地素材先通过 `POST /v1/files` 换成公网地址，密钥没有文件权限时改用 data URL 内联提交。创建返回 `task_id`，通过 `GET /v1/tasks/{task_id}` 查询：以 `is_final` 判断终态，`status` 为 `completed` 时依次读取 `output_url`、`result_url`、`url`、`video_url`、`data[]`、`attachments[]` 和 `result.videos[]` 里的成品地址；其余终态结束任务。
 
 ## 为本地参考素材提供公开链接
 

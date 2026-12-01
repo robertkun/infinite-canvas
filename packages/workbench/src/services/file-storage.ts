@@ -45,6 +45,13 @@ async function readMediaInfo(blob: Blob, signal?: AbortSignal): Promise<Pick<Upl
     finally { URL.revokeObjectURL(url); }
 }
 
+/** 从已保存的视频截一张封面；插件直写的素材没有封面，展示时用它补建。 */
+export async function readMediaPoster(storageKey: string): Promise<Blob | undefined> {
+    const blob = await store.getItem<Blob>(storageKey);
+    if (!blob || !blob.type.startsWith("video/")) return undefined;
+    return (await readMediaInfo(blob)).poster;
+}
+
 export async function readMediaBlob(storageKey: string | undefined, url: string | undefined, options?: { signal?: AbortSignal }): Promise<Blob> {
     const signal = options?.signal;
     signal?.throwIfAborted();

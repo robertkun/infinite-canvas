@@ -100,7 +100,7 @@ async function checkCase(script: CallScript, sample: Case) {
                 },
                 onDelta: (text: string) => deltas.push(text),
                 toBlob: async (source: string) => {
-                    assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl].includes(source), "未知参考素材");
+                    assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl, "blob:image"].includes(source), "未知参考素材");
                     return source === videoUrl ? videoBlob : source === audioUrl ? audioBlob : imageBlob;
                 },
                 toDataUrl: async (source: string) => {
@@ -677,6 +677,31 @@ const videoFixtures: VideoFixture[] = [
         completed: { status: "done", video: { url: videoUrl, respect_moderation: true } },
         invalid: { videos: [videoUrl] },
     },
+    {
+        id: "mu-video",
+        create: {
+            name: "MU 文生视频、时长档位与任务号",
+            steps: [{
+                method: "post", url: root + "/v1/videos/generations", headers: bearer,
+                data: {
+                    model: "test-model",
+                    prompt: "测试提示词",
+                    mode: "text-to-video",
+                    duration: 5,
+                    resolution: "720p",
+                    aspect_ratio: "16:9",
+                    mute_voice: false,
+                },
+                response: { id: "task-1", task_id: "task-1", status: "pending" },
+            }],
+            result: { id: "task-1" },
+        },
+        query: { method: "get", url: root + "/v1/tasks/task-1", headers: bearer },
+        pending: [{ status: "pending" }, { status: "processing", progress: 40 }],
+        failed: { status: "failed", is_final: true, error: { message: "模拟服务错误" } },
+        completed: { status: "completed", is_final: true, output_url: videoUrl, data: [{ url: videoUrl, type: "video" }] },
+        invalid: { audios: [audioUrl] },
+    },
 ];
 
 for (const video of videoFixtures) {
@@ -882,6 +907,73 @@ for (const response of [{ status: "expired" }, { status: "done", video: { url: v
         input: { taskId: "task-1" },
         steps: [{ method: "get", url: grokVideoEndpoint + "task-1", headers: bearer, response }],
         result: { status: "failed" },
+    });
+}
+
+// MU Video：扁平提交入口按素材切换模式，时长对齐到服务支持的档位。
+const mu = fixtures.find((fixture) => fixture.id === "mu-video")!;
+const muCreate = mu.cases[0].steps[0];
+const muData = { model: "test-model", prompt: "测试提示词", mode: "text-to-video", duration: 5, resolution: "720p", aspect_ratio: "16:9", mute_voice: false };
+const muUpload = (response: unknown): Step => ({
+    method: "post", url: root + "/v1/files", headers: bearer,
+    data: [["file", { name: "reference.png", type: "image/png", text: "image" }]],
+    response,
+});
+const muCases: { name: string; input?: Input; data?: Record<string, unknown>; upload?: unknown; steps?: Step[]; result?: unknown; error?: RegExp }[] = [
+    { name: "时长按 MU 支持的档位向下取整", input: { options: { seconds: "12" } }, data: { duration: 10 } },
+    { name: "不足最短档位时按 5 秒提交", input: { options: { seconds: "4" } }, data: { duration: 5 } },
+    { name: "不支持的画幅回落 16:9", input: { options: { ratio: "21:9" } }, data: { aspect_ratio: "16:9" } },
+    { name: "关闭声音时静音", input: { options: { generateAudio: false } }, data: { mute_voice: true } },
+    { name: "单图首帧", input: { images: [imageUrl] }, data: { mode: "first-frame", images: [imageUrl] } },
+    { name: "两图首尾帧", input: { images: [imageUrl, lastImageUrl] }, data: { mode: "first-last", images: [imageUrl, lastImageUrl] } },
+    { name: "两图参考模式", input: { images: [imageUrl, lastImageUrl], options: { mode: "reference" } }, data: { mode: "reference", images: [imageUrl, lastImageUrl] } },
+    { name: "三图参考", input: { images: [imageUrl, lastImageUrl, imageUrl] }, data: { mode: "reference", images: [imageUrl, lastImageUrl, imageUrl] } },
+    { name: "本地图片先换公网地址", input: { images: ["blob:image"] }, upload: { url: "https://cdn.example/uploaded.png" }, data: { mode: "first-frame", images: ["https://cdn.example/uploaded.png"] } },
+    { name: "文件接口不可用时内联提交", input: { images: ["blob:image"] }, upload: new Error("upload failed"), data: { mode: "first-frame", images: [imageData] } },
+    {
+        name: "参考视频续写，不发送画幅与时长",
+        input: { videos: [videoUrl] },
+        steps: [{ ...muCreate, data: { model: "test-model", prompt: "测试提示词", mode: "extend", videos: [videoUrl] } }],
+    },
+    {
+        name: "续写可带一张首帧",
+        input: { videos: [videoUrl], images: [imageUrl] },
+        steps: [{ ...muCreate, data: { model: "test-model", prompt: "测试提示词", mode: "extend", images: [imageUrl], videos: [videoUrl] } }],
+    },
+    { name: "优先使用 task_id", input: {}, steps: [{ ...muCreate, response: { id: "ignored", task_id: "task-2" } }], result: { id: "task-2" } },
+    { name: "缺少任务号时不返回成功", steps: [{ ...muCreate, response: { status: "pending" } }], error: /video request failed/ },
+];
+for (const sample of muCases) {
+    mu.cases.push({
+        name: sample.name,
+        input: sample.input,
+        steps: sample.steps ?? [
+            ...(sample.upload ? [muUpload(sample.upload)] : []),
+            { ...muCreate, data: { ...muData, ...sample.data } },
+        ],
+        result: sample.result === undefined ? { id: "task-1" } : sample.result,
+        error: sample.error,
+    });
+}
+for (const input of [
+    { audios: [audioUrl] },
+    { images: [imageUrl, lastImageUrl, imageUrl, lastImageUrl, imageUrl] },
+    { videos: [videoUrl, videoUrl] },
+    { videos: [videoUrl], images: [imageUrl, lastImageUrl] },
+]) {
+    mu.cases.push({ name: "拒绝超出 MU 支持的素材组合", input, steps: [], error: /SCRIPT_VIDEO_REFERENCES_UNSUPPORTED/ });
+}
+for (const [name, response, result] of [
+    ["无成品地址的完成态不当作成功", { status: "completed", is_final: true }, { status: "failed" }],
+    ["人工审核等非终态继续等待", { status: "needs_review", is_final: false }, { status: "pending" }],
+    ["未知终态结束任务", { status: "needs_review", is_final: true }, { status: "failed" }],
+    ["完成态只给 attachments 时读取成品", { status: "completed", is_final: true, attachments: [{ type: "video", urls: [videoUrl] }] }, { status: "completed", result: { url: videoUrl } }],
+] as const) {
+    mu.cases.push({
+        name,
+        input: { taskId: "task-1" },
+        steps: [{ method: "get", url: root + "/v1/tasks/task-1", headers: bearer, response }],
+        result,
     });
 }
 
