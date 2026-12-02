@@ -13,6 +13,10 @@ import type { ReferenceAudio, ReferenceVideo } from "@workbench/types/media";
 
 type VideoMediaOptions = ModelRequestOptions & { videos?: ReferenceVideo[]; audios?: ReferenceAudio[] };
 
+/** 视频任务最多轮询 6 分钟（144 次 × 2.5 秒）。 */
+const VIDEO_POLL_ATTEMPTS = 144;
+const VIDEO_POLL_INTERVAL_MS = 2500;
+
 export async function requestVideoGeneration(config: AiConfig, prompt: string, references: ReferenceImage[] = [], options?: VideoMediaOptions): Promise<VideoGenerationResult> {
     return waitForVideoGenerationTask(config, await createVideoGenerationTask(config, prompt, references, options), options);
 }
@@ -25,7 +29,7 @@ export function videoChannelFingerprint(config: AiConfig, model: string, token: 
 }
 
 export async function waitForVideoGenerationTask(config: AiConfig | (() => Promise<AiConfig>), task: VideoGenerationTask, options?: ModelRequestOptions): Promise<VideoGenerationResult> {
-    for (let attempt = 0; attempt < 120; attempt += 1) {
+    for (let attempt = 0; attempt < VIDEO_POLL_ATTEMPTS; attempt += 1) {
         if (options?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
         const current = typeof config === "function" ? await config() : config;
         options?.signal?.throwIfAborted();
@@ -36,8 +40,8 @@ export async function waitForVideoGenerationTask(config: AiConfig | (() => Promi
             error.name = "VideoTaskFailed";
             throw error;
         }
-        if (attempt === 119) break;
-        await delay(2500, options?.signal);
+        if (attempt === VIDEO_POLL_ATTEMPTS - 1) break;
+        await delay(VIDEO_POLL_INTERVAL_MS, options?.signal);
     }
     throw new Error("视频生成超时，请稍后重试");
 }

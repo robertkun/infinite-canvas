@@ -10,6 +10,10 @@ import { executeModel, type RemoteVideo } from "./execute.js";
 type TaskRecord = { snapshot: ModelTask; fingerprint: string; remote?: RemoteVideo };
 type Worker = { controller: AbortController; started: Promise<void>; done: Promise<void> };
 
+/** 视频任务最多轮询 6 分钟（144 次 × 2.5 秒）。 */
+const VIDEO_POLL_ATTEMPTS = 144;
+const VIDEO_POLL_INTERVAL_MS = 2500;
+
 /** 页面展示用的错误码与模型服务说明。 */
 export function modelErrorInfo(error: unknown): { code: ModelErrorCode; message?: string } {
     const mapped = toModelError(error);
@@ -110,14 +114,14 @@ export class ModelTasks {
                     }
                 }
                 const remote = record.remote!;
-                for (let attempt = 0; attempt < 120; attempt++) {
+                for (let attempt = 0; attempt < VIDEO_POLL_ATTEMPTS; attempt++) {
                     signal.throwIfAborted();
                     const result = await executeModel(this.storage, { action: "video-query", call: remote.call }, signal, onText, { taskId, remote });
                     if (typeof result === "object" && "collection" in result) {
                         await save({ status: "completed", result });
                         return;
                     }
-                    if (attempt < 119) await delay(2500, undefined, { signal });
+                    if (attempt < VIDEO_POLL_ATTEMPTS - 1) await delay(VIDEO_POLL_INTERVAL_MS, undefined, { signal });
                 }
                 await save({ status: "paused", code: "MODEL_TASK_PAUSED" });
             } catch (error) {
