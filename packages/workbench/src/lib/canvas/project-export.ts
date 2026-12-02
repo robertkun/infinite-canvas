@@ -1,5 +1,5 @@
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { exportCanvasNodes, exportCanvasProjects } from "./canvas-export";
 import type { CanvasSession } from "./canvas-session";
 import { bindHostActions } from "./host-actions";
@@ -13,7 +13,9 @@ export function registerCanvasProjectExport(session: CanvasSession) {
             const snapshot = canvas.getSnapshot();
             const project = useCanvasStore.getState().projects.find((item) => item.id === session.projectId);
             if (!project) throw new PluginError("PLUGIN_NOT_FOUND");
-            await exportCanvasProjects([{ ...project, nodes: snapshot.nodes, connections: snapshot.connections, viewport: snapshot.viewport }], project.title || "无限画布", canvas.signal);
+            // 导出只读取快照；快照里数组是只读的，这里合并成普通项目对象交给导出逻辑使用。
+            const merged = { ...project, nodes: snapshot.nodes, connections: snapshot.connections, viewport: snapshot.viewport } as CanvasProject;
+            await exportCanvasProjects([merged], project.title || "无限画布", canvas.signal);
         },
         canvasExportNodes: async ({ nodeIds }, context) => {
             context.signal.throwIfAborted();
