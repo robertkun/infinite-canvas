@@ -63,7 +63,8 @@ async function checkCase(script: CallScript, sample: Case) {
     const deltas: string[] = [];
     const request = async (value: Request) => {
         const index = requests.length;
-        requests.push(value);
+        // 真实请求走 axios，没写 method 时按 GET；轮询脚本正依赖这个默认值。
+        requests.push({ ...value, method: value.method ?? "get" });
         assert.ok(index < sample.steps.length, "出现未声明的请求");
         const response = sample.steps[index].response;
         if (response instanceof Error) throw response;
@@ -99,6 +100,17 @@ async function checkCase(script: CallScript, sample: Case) {
                     for (const event of events) onEvent(event);
                 },
                 onDelta: (text: string) => deltas.push(text),
+                // 不需要真的等 2.5 秒轮询间隔，只验证「extract 返回 null 就继续」的协议。
+                poll: async (ask: () => Promise<unknown>, extract: (value: unknown) => unknown, config?: { timeoutMs?: number }) => {
+                    const timeoutMs = config?.timeoutMs ?? 300000;
+                    const deadline = Date.now() + timeoutMs;
+                    for (;;) {
+                        const value = extract(await ask());
+                        if (value !== null && value !== undefined && value !== false) return value;
+                        if (Date.now() >= deadline) throw new Error(`插件轮询超时（${Math.round(timeoutMs / 1000)} 秒），请稍后重试`);
+                        await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+                    }
+                },
                 toBlob: async (source: string) => {
                     assert.ok([imageUrl, lastImageUrl, videoUrl, audioUrl, "blob:image"].includes(source), "未知参考素材");
                     return source === videoUrl ? videoBlob : source === audioUrl ? audioBlob : imageBlob;
@@ -143,6 +155,20 @@ async function checkCase(script: CallScript, sample: Case) {
     }
     if (sample.deltas) assert.deepEqual(deltas, sample.deltas);
 }
+
+// GT 异步生图：POST /api/v1/model-runtime/invoke 拿 task_id，再按 task_id 轮询 /v1/tasks/{id}。
+const gtParams = { model: "test-model", prompt: "测试提示词", n: 1, output_format: "png", size: "1024x1024", quality: "high", background: "transparent" };
+const gtInvoke = (response: unknown, extra: Record<string, unknown> = {}): Step => ({
+    method: "post", url: root + "/api/v1/model-runtime/invoke", headers: bearer,
+    data: { model_id: "test-model", modality: "image", operation: "generate", params: gtParams, ...extra },
+    response,
+});
+const gtPoll = (taskId: string, response: unknown): Step => ({ method: "get", url: root + "/v1/tasks/" + taskId, headers: bearer, response });
+const gtUpload = (response: unknown): Step => ({
+    method: "post", url: root + "/v1/files", headers: bearer,
+    data: [["file", { name: "ref.png", type: "image/png", text: "image" }], ["purpose", "reference"]],
+    response,
+});
 
 const fixtures: Fixture[] = [
     {
@@ -218,6 +244,54 @@ const fixtures: Fixture[] = [
             }],
             result: [{ b64_json: "AA==" }],
         }],
+    },
+    {
+        id: "gt-async-image",
+        cases: [
+            {
+                name: "文生图：invoke 拿到 task_id 后轮询到完成",
+                steps: [gtInvoke({ task_id: "task-1" }), gtPoll("task-1", { status: "completed", is_final: true, data: [{ url: imageUrl }] })],
+                result: [{ url: imageUrl }],
+            },
+            {
+                name: "参考图先换公网地址，再按 edit 提交",
+                input: { images: [imageUrl] },
+                steps: [
+                    gtUpload({ url: "https://cdn.example/uploaded.png" }),
+                    gtInvoke({ task_id: "task-2" }, { operation: "edit", attachments: ["https://cdn.example/uploaded.png"] }),
+                    gtPoll("task-2", { status: "completed", is_final: true, data: [{ url: lastImageUrl }] }),
+                ],
+                result: [{ url: lastImageUrl }],
+            },
+            {
+                name: "参考图上传失败回退同步编辑",
+                input: { images: [imageUrl] },
+                steps: [
+                    gtUpload(new Error("上传失败")),
+                    {
+                        method: "post", url: root + "/v1/images/edits", headers: bearer,
+                        data: [
+                            ["model", "test-model"], ["prompt", "测试提示词"], ["n", "1"], ["output_format", "png"],
+                            ["size", "1024x1024"], ["quality", "high"], ["background", "transparent"],
+                            ["image", { name: "ref.png", type: "image/png", text: "image" }],
+                        ],
+                        response: { data: [{ url: imageUrl }] },
+                    },
+                ],
+                result: [{ url: imageUrl }],
+                deltas: ["走同步编辑（参考图上传不可用：上传失败）"],
+            },
+            {
+                name: "轮询期间把上游进度写进任务快照",
+                steps: [
+                    gtInvoke({ task_id: "task-3" }),
+                    gtPoll("task-3", { status: "processing", stage: "queued", progress: 40, is_final: false }),
+                    gtPoll("task-3", { status: "completed", is_final: true, data: [{ url: imageUrl }] }),
+                ],
+                result: [{ url: imageUrl }],
+                deltas: ["上游：40% · 排队中"],
+            },
+        ],
     },
     {
         id: "openai-chat-image",

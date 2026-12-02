@@ -94,8 +94,10 @@ return data.data || data.images || data.results;`),
 // 参考图先经 /v1/files 换成公网地址（异步入口只收 URL）；上传不成功就回退到
 // 同步的 /v1/images/edits，保证没有 files 权限的 key 也能出图。
 const { size, count, quality, background } = options;
-const root = String(baseUrl || "").replace(/\/+$/, "");
-if (!root) throw new Error("渠道没配置 baseUrl");
+const base = String(baseUrl || "").replace(/\/+$/, "");
+if (!base) throw new Error("渠道没配置 baseUrl");
+// baseUrl 允许写成 …/v1（和 buildModelApiUrl 的约定一致），这里拼的是站点根路径。
+const root = base.replace(/\/v1$/i, "");
 const auth = { Authorization: "Bearer " + apiKey };
 // axios 的原文是「timeout of 60000ms exceeded」，换成能看懂的秒数
 const friendly = (error, seconds) => {
@@ -197,6 +199,10 @@ try {
     });
 } catch (error) {
     throw friendly(error, 30);
+}
+if (submit?.error || (submit?.code !== undefined && submit.code !== 0)) {
+    const detail = typeof submit.error === "string" ? submit.error : submit.error?.message || submit.message;
+    throw new Error(detail ? "image request failed: " + detail : "image request failed");
 }
 const taskId = submit?.task_id || submit?.taskId || submit?.data?.task_id || submit?.id || "";
 if (!taskId) throw new Error("提交后没拿到 task_id：" + JSON.stringify(submit).slice(0, 200));
