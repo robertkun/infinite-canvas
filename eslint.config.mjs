@@ -1,3 +1,4 @@
+import path from "node:path";
 import tseslint from "typescript-eslint";
 
 // 注册入口只拼装从约定目录导入的贡献。业务实现放在贡献文件或 setup.ts 内。
@@ -64,12 +65,40 @@ const pluginEntry = {
     },
 };
 
+// shared 的相对导入只允许落在 packages/shared/src 内。
+// 字符串前缀判断分不清层级（src/canvas/ops 里的 ../../ 仍在 src 内），所以按解析后的路径判断。
+const sharedRelative = {
+    meta: { schema: [] },
+    create(context) {
+        return {
+            ImportDeclaration(node) {
+                const source = node.source.value;
+                if (typeof source !== "string" || !source.startsWith(".")) return;
+                const filename = context.filename;
+                const marker = "/packages/shared/src/";
+                const index = filename.lastIndexOf(marker);
+                if (index < 0) return;
+                const src = filename.slice(0, index + marker.length);
+                if (!path.resolve(path.dirname(filename), source).startsWith(src)) {
+                    context.report({ node, message: "shared 相对导入不能跨出 src。" });
+                }
+            },
+        };
+    },
+};
+
 export default [{
     files: ["packages/shared/src/**/*.ts"],
+    plugins: { canvas: { rules: { "shared-relative": sharedRelative } } },
     languageOptions: { parser: tseslint.parser },
     rules: {
-        "no-restricted-imports": ["error", { patterns: [{ group: ["../..", "../../**"], message: "shared 相对导入不能跨出 src。" }, { regex: "^(?!\\.{1,2}/|zod$|semver$)", message: "shared 只能依赖内部纯数据模块、Zod 和 SemVer。" }] }],
-        "no-restricted-globals": ["error", "window", "document", "navigator", "localStorage", "indexedDB", "fetch", "process", "Buffer", "crypto", "globalThis", "global", "self"],
+        // shared 可以被浏览器和 Node 同时引用：只允许内部相对模块和跨端纯函数库，
+        // 依赖清单见 packages/shared/package.json（fflate、fast-json-stable-stringify 都是纯 JS，无运行环境依赖）。
+        "no-restricted-imports": ["error", { patterns: [{ regex: "^(?!\\.{1,2}/|zod$|semver$|fflate$|fast-json-stable-stringify$)", message: "shared 只依赖内部纯数据模块、Zod、SemVer 和跨端纯函数库。" }] }],
+        // WebCrypto（crypto.subtle）在浏览器和 Node 20+ 都有，属于纯计算，和 btoa 同一类；
+        // window/document/fetch 等带 I/O 或环境绑定的全局仍然禁用。
+        "no-restricted-globals": ["error", "window", "document", "navigator", "localStorage", "indexedDB", "fetch", "process", "Buffer", "globalThis", "global", "self"],
+        "canvas/shared-relative": "error",
         "no-restricted-syntax": ["error", { selector: "ImportExpression", message: "shared 不使用动态运行环境导入。" }, { selector: "CallExpression[callee.name='require']", message: "shared 不加载 CommonJS 运行环境模块。" }],
     },
 }, {
