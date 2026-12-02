@@ -56,6 +56,16 @@ const OPENAI_BASE_URL = "https://api.openai.com";
 export const LOCAL_PROXY_PACKAGE = "@basketikun/canvas-proxy";
 export const DEFAULT_LOCAL_PROXY_URL = "http://127.0.0.1:23210";
 
+/**
+ * 「还没选过」时各能力优先用哪个模型。
+ *
+ * 不要靠渠道里的排列顺序来定默认值：用户增删模型、重新跑 setup、合并渠道都会打乱
+ * 顺序，同一个视频节点就会莫名其妙换模型。这里显式点名，渠道里没有才退回第一个可用的。
+ */
+export const PREFERRED_DEFAULT_MODELS: Partial<Record<ModelCapability, readonly string[]>> = {
+    video: ["mu-video"],
+};
+
 export const defaultConfig: AiConfig = {
     channelMode: "local",
     baseUrl: OPENAI_BASE_URL,
@@ -183,7 +193,15 @@ export const useConfigStore = create<ConfigStore>()(persist(
     {
         name: CONFIG_STORE_KEY,
         storage: createJSONStorage(() => localStorage),
-        version: 3,
+        version: 4,
+        // v4：视频默认模型改由 PREFERRED_DEFAULT_MODELS 决定（mu-video 优先），不再靠
+        // 渠道排列顺序。把旧的选中值清空，渠道就绪时 withChannels 会按偏好重挑一次；
+        // 之后用户在设置里改的选择照常保留。
+        migrate: (persisted, version) => {
+            const state = persisted as { config?: AiConfig } | undefined;
+            if (!state?.config || version >= 4) return persisted as { config: AiConfig };
+            return { ...state, config: { ...state.config, videoModel: "" } };
+        },
         partialize: (state) => ({ config: { ...state.config, channels: [], models: [], apiKey: "", baseUrl: "" } }),
         merge: (persisted, current) => ({ ...current, config: { ...defaultConfig, ...(persisted as Pick<ConfigStore, "config"> | undefined)?.config, channels: [], models: [] } }),
     },
@@ -344,6 +362,10 @@ function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {
 function pickDefaultModel(config: AiConfig, capability: ModelCapability, current: string) {
     const options = selectableModelsByCapability(config, capability);
     const normalized = normalizeModelOptionValue(current, config.channels);
-    return current ? normalized : options[0] || "";
+    // 用户选过就保留，包括已经失效的模型：要让它显示成不可用并拦住请求，
+    // 而不是静默换成另一个（同 resolveModelForCapability 的约定）。
+    if (current) return normalized;
+    const preferred = (PREFERRED_DEFAULT_MODELS[capability] ?? []).map((name) => options.find((option) => modelOptionName(option) === name)).find(Boolean);
+    return preferred || options[0] || "";
 }
 
