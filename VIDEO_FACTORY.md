@@ -45,7 +45,7 @@ docker compose up -d
 
 ## 视频工具栏（皮皮虾对齐）
 
-插件：`plugins/video-farmer-tools`（工作区路径 `~/.infinite-canvas/workspace/video-factory/plugins/video-farmer-tools/`）。
+插件：`plugins/video-factory-tools`（工作区路径 `~/.infinite-canvas/workspace/video-factory/plugins/video-factory-tools/`）。
 
 选中视频节点后工具栏提供 11 项，全部在画布内出结果节点：
 
@@ -76,15 +76,15 @@ python3 scripts/setup_infinite_canvas.py
 手动安装：
 
 ```bash
-SRC=tools/infinite-canvas/plugins/video-farmer-tools
-DEST="$HOME/.infinite-canvas/workspace/video-factory/plugins/video-farmer-tools"
+SRC=tools/infinite-canvas/plugins/video-factory-tools
+DEST="$HOME/.infinite-canvas/workspace/video-factory/plugins/video-factory-tools"
 cd "$SRC" && pnpm install && pnpm build
 mkdir -p "$DEST/dist"
 cp -R "$SRC/dist/." "$DEST/dist/"
 rm -f "$DEST/client.js"
 cp "$SRC/plugin.json" "$SRC/icon.svg" "$SRC/GUIDE.md" "$DEST/"
-printf '%s\n' '{"name":"canvas-plugin-video-farmer-tools","version":"1.0.0","description":"视频工厂工具栏","author":"video-factory"}' > "$DEST/package.json"
-curl -s -X PUT "http://127.0.0.1:17371/api/plugins/video-farmer-tools/enabled" \
+printf '%s\n' '{"name":"canvas-plugin-video-factory-tools","version":"1.0.0","description":"视频工厂工具栏","author":"video-factory"}' > "$DEST/package.json"
+curl -s -X PUT "http://127.0.0.1:17371/api/plugins/video-factory-tools/enabled" \
   -H 'Content-Type: application/json' -d '{"enabled":true}'
 ```
 

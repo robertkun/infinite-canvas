@@ -874,7 +874,7 @@ importers:
         specifier: ^5
         version: 5.9.3
 
-  plugins/video-farmer-tools:
+  plugins/video-factory-tools:
     devDependencies:
       '@infinite-canvas/plugin-sdk':
         specifier: workspace:*

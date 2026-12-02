@@ -22,6 +22,6 @@ export function toast(message: string, kind: "info" | "success" | "error" | "war
     host.appendChild(el);
     setTimeout(() => el.remove(), kind === "error" ? 8000 : 4500);
   } catch {
-    console.log(`[video-farmer-tools] ${message}`);
+    console.log(`[video-factory-tools] ${message}`);
   }
 }

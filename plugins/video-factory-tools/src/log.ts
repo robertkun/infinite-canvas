@@ -44,7 +44,7 @@ function safe(value: unknown, depth = 0): unknown {
 export function dbg(level: Level, message: string, data?: unknown): void {
   if (!debugState.enabled && level === "debug") return;
   const payload = data === undefined ? undefined : safe(data);
-  const line = `[video-farmer-tools ${stamp()}] ${message}`;
+  const line = `[video-factory-tools ${stamp()}] ${message}`;
   if (level === "error") console.error(line, payload ?? "");
   else if (level === "warn") console.warn(line, payload ?? "");
   else if (level === "info") console.info(line, payload ?? "");
@@ -94,7 +94,7 @@ export function logError(label: string, error: unknown, extra?: unknown): void {
     recentHistory: debugState.history.slice(-30),
   };
   debugState.lastError = detail;
-  console.group(`%c[video-farmer-tools] ERROR ${label}: ${detail.summary}`, "color:#f87171;font-weight:bold");
+  console.group(`%c[video-factory-tools] ERROR ${label}: ${detail.summary}`, "color:#f87171;font-weight:bold");
   console.error("detail:", detail);
   for (const [index, item] of detail.chain.entries()) {
     console.error(`#${index} ${item.name}: ${item.message}`);

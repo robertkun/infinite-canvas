@@ -779,7 +779,7 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
       bridgeLog("warn", "全片拆解写回被取消（页面刷新或插件重载）", { jobId, path });
       return;
     }
-    const details = `全片拆解失败：${(error as Error)?.message || error}\n\n（完整堆栈见浏览器控制台 [video-farmer-tools]）`;
+    const details = `全片拆解失败：${(error as Error)?.message || error}\n\n（完整堆栈见浏览器控制台 [video-factory-tools]）`;
     try {
       await ctx.transact([
         {

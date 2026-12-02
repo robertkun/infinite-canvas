@@ -42,6 +42,6 @@ export function ensureDefaultImageSettings(): void {
     localStorage.setItem(key, JSON.stringify(data));
     bridgeLog("info", "defaults forced: imageModel=gt-image-2 count=1 size=9:16", { before });
   } catch (error) {
-    console.warn("[video-farmer-tools] ensureDefaultImageSettings failed", error);
+    console.warn("[video-factory-tools] ensureDefaultImageSettings failed", error);
   }
 }

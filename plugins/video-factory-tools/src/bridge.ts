@@ -1,8 +1,8 @@
-/** 与 video-farmer 任务台（端口 2022）通信的唯一出口。 */
+/** 与 video-factory 任务台（端口 2022）通信的唯一出口。 */
 
 export const BRIDGE = "http://127.0.0.1:2022/console";
 /** 写入画布资产时带的客户端标识，宿主按它区分来源。 */
-export const CLIENT = "video-farmer-tools";
+export const CLIENT = "video-factory-tools";
 
 export type JobClip = { id: string; label?: string; path?: string; duration?: number };
 
