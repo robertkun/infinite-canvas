@@ -20,7 +20,8 @@ type CallScriptStore = ScriptDirectory & {
 
 const directoryKey = "infinite-canvas:call_scripts";
 
-export function updateCallScripts(change: (current: ScriptDirectory) => ScriptDirectory): Promise<void> {
+// 只允许改用户可编辑的两部分；pluginScripts 由插件同步维护，调用方不传也不会丢。
+export function updateCallScripts(change: (current: ScriptDirectory) => Pick<ScriptDirectory, "scripts" | "removedBuiltinIds">): Promise<void> {
     const saved = callScriptsSaved.catch(() => callScriptsReady).then(async () => {
         const current = useCallScriptStore.getState();
         const next = { pluginScripts: current.pluginScripts, ...change(current) };

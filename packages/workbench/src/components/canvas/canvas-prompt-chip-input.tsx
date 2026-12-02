@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ImagePreview } from "@workbench/components/ui/image-preview-group";
 import { FileText, Image as ImageIcon, Music2, Video } from "lucide-react";
@@ -163,7 +163,7 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
                     composingRef.current = false;
                     syncFromEditor();
                 }}
-                onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
+                onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
                     event.stopPropagation();
                     if (isImeComposing(event)) return;
                     if (mention && candidates.length) {
@@ -231,7 +231,7 @@ function MentionMenu({ container, rect, references, activeIndex, theme, onSelect
         onSelect(reference);
     };
 
-    const stopCanvasInteraction = (event: PointerEvent | MouseEvent) => event.stopPropagation();
+    const stopCanvasInteraction = (event: ReactPointerEvent | ReactMouseEvent) => event.stopPropagation();
 
     const menuWidth = 256;
     const gap = 6;
@@ -299,28 +299,29 @@ function createReferenceChip(reference: CanvasResourceReference, theme: (typeof 
     wrapper.contentEditable = "false";
     wrapper.dataset.refLabel = reference.label;
     if (reference.kind === "image") {
-        wrapper.setAttribute("type", "button");
-        wrapper.setAttribute("aria-label", `预览${reference.label}`);
-        wrapper.className = "mx-px inline-flex size-6 cursor-pointer items-center justify-center overflow-hidden rounded align-middle";
+        const button = wrapper as HTMLButtonElement;
+        button.setAttribute("type", "button");
+        button.setAttribute("aria-label", `预览${reference.label}`);
+        button.className = "mx-px inline-flex size-6 cursor-pointer items-center justify-center overflow-hidden rounded align-middle";
         const preview = previewUrlFor(reference.storageKey);
         if (preview) {
             const image = document.createElement("img");
             image.src = preview;
             image.alt = reference.title;
             image.className = "size-6 rounded object-cover";
-            image.onerror = () => { wrapper.textContent = reference.label; };
-            wrapper.appendChild(image);
-        } else wrapper.textContent = reference.label;
-        wrapper.addEventListener("pointerdown", (event) => {
+            image.onerror = () => { button.textContent = reference.label; };
+            button.appendChild(image);
+        } else button.textContent = reference.label;
+        button.addEventListener("pointerdown", (event) => {
             if (event.button !== 0) return;
             event.preventDefault();
             event.stopPropagation();
-            wrapper.closest<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true });
+            button.closest<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true });
         });
-        wrapper.addEventListener("keydown", (event) => {
+        button.addEventListener("keydown", (event) => {
             if (event.key === "Enter" || event.key === " ") event.stopPropagation();
         });
-        wrapper.addEventListener("click", (event) => {
+        button.addEventListener("click", (event) => {
             event.preventDefault();
             event.stopPropagation();
             onImagePreview(reference);

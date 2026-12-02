@@ -8,7 +8,9 @@ function deleteProject(projectId: string) {
     if (pending) return pending;
     const store = useCanvasStore.getState();
     store.beginProjectDeletion([projectId]);
-    const deletion = (async () => {
+    // 异步体在第一个 await 之后才会进入 finally，此时 deletion 已经赋值。
+    let deletion!: Promise<void>;
+    deletion = (async () => {
         try {
             const [{ stopAgentMessage }, { useAgentChatStore }] = await Promise.all([
                 import("@workbench/services/api/agent-chat"),

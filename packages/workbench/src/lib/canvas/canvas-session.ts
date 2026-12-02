@@ -5,7 +5,7 @@ import { z } from "zod";
 import { applyOps, canvasDocumentOpSchema, type CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import type { CanvasGraph } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
+import { frozenSnapshot, readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
 import type { CanvasChangeSource, CanvasSelection, CanvasSnapshot, CanvasViewport, CanvasSessionEvents, CanvasTransactionOptions, CanvasSession as PublicCanvasSession } from "@infinite-canvas/plugin-sdk";
 import type { CanvasProject, CanvasSaveReceipt, CanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 
@@ -24,7 +24,7 @@ export class CanvasSession implements PublicCanvasSession {
     private controller = new AbortController();
     private document: CanvasGraph;
     private snapshot: CanvasSessionSnapshot;
-    private history = readonlySnapshot({ past: [], future: [] }) as History;
+    private history = frozenSnapshot<History>({ past: [], future: [] });
     private listeners = new Set<() => void>();
     private events = new Map<keyof CanvasSessionEvents, Set<(payload: never) => void | Promise<void>>>();
     private notifications: (() => void)[] = [];
@@ -39,8 +39,8 @@ export class CanvasSession implements PublicCanvasSession {
     constructor(private options: SessionOptions) {
         this.projectId = options.project.id;
         this.signal = this.controller.signal;
-        this.document = readonlySnapshot(applyOps({ nodes: [], connections: [] }, [{ type: "replace_graph", graph: { nodes: options.project.nodes, connections: options.project.connections } }])) as CanvasGraph;
-        this.snapshot = readonlySnapshot({ ...this.document, projectId: this.projectId, revision: 0, selection: { nodeIds: [], connectionId: null }, viewport: viewportSchema.parse(options.project.viewport), canUndo: false, canRedo: false }) as CanvasSessionSnapshot;
+        this.document = frozenSnapshot(applyOps({ nodes: [], connections: [] }, [{ type: "replace_graph", graph: { nodes: options.project.nodes, connections: options.project.connections } }]));
+        this.snapshot = frozenSnapshot<CanvasSessionSnapshot>({ ...this.document, projectId: this.projectId, revision: 0, selection: { nodeIds: [], connectionId: null }, viewport: viewportSchema.parse(options.project.viewport), canUndo: false, canRedo: false });
         this.unsubscribeSaves = options.store.subscribeSaves((receipt) => this.saved(receipt));
         if (options.signal) {
             const close = () => { void this.close().catch((error) => console.error("画布退出保存失败", error)); };
@@ -208,14 +208,14 @@ export class CanvasSession implements PublicCanvasSession {
         this.assertActive();
         const historyGraph = this.history[direction].at(-1);
         if (!historyGraph) return this.snapshot;
-        const target = readonlySnapshot(historyGraph) as CanvasGraph;
+        const target = frozenSnapshot<CanvasGraph>(historyGraph);
         const next = direction === "past" ? { past: this.history.past.slice(0, -1), future: [...this.history.future, this.document] } : { past: [...this.history.past.slice(-49), this.document], future: this.history.future.slice(0, -1) };
         this.history = next;
         const before = this.snapshot;
         this.preview = undefined;
         this.document = target;
-        this.history = readonlySnapshot(next) as History;
-        this.snapshot = readonlySnapshot({ ...before, ...target, revision: before.revision + 1, selection: { nodeIds: [], connectionId: null }, canUndo: next.past.length > 0, canRedo: next.future.length > 0 }) as CanvasSessionSnapshot;
+        this.history = frozenSnapshot<History>(next);
+        this.snapshot = frozenSnapshot<CanvasSessionSnapshot>({ ...before, ...target, revision: before.revision + 1, selection: { nodeIds: [], connectionId: null }, canUndo: next.past.length > 0, canRedo: next.future.length > 0 });
         const snapshot = this.snapshot;
         const origin = readonlySnapshot({ ...source });
         this.options.store.updateProject(this.projectId, target, { sessionId: this.id, revision: this.snapshot.revision, source: origin });

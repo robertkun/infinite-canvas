@@ -2,6 +2,14 @@ export type ReadonlySnapshot<T> = T extends object ? { readonly [K in keyof T]: 
 
 const snapshots = new WeakMap<object, object>();
 
+/**
+ * 冻结并把类型还原成调用方原本的类型。
+ * 插件拿到的始终是只读快照；宿主内部只做整体替换、不原地修改，所以可以继续按原类型保存。
+ */
+export function frozenSnapshot<T>(value: T): T {
+    return readonlySnapshot(value) as unknown as T;
+}
+
 /** 仅识别由本工具构造并递归冻结的快照，不把普通浅冻结对象视为安全快照。 */
 export function isReadonlySnapshot(value: object) {
     return snapshots.get(value) === value;

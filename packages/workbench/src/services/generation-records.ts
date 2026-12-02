@@ -80,7 +80,10 @@ export async function readGenerationRecords<T extends RecordStatus>(kind: "image
     return records.sort((a, b) => b.createdAt - a.createdAt);
 }
 
-export async function readWorkbenchStatus(kind: "image" | "video" | "audio", recordId?: string, signal?: AbortSignal) {
+export type WorkbenchRecordKind = "image" | "video" | "audio";
+
+/** source/kind 就是传入的记录类型；泛型化让调用方能拿到准确的 "image" | "video"，不会被 "audio" 污染。 */
+export async function readWorkbenchStatus<K extends WorkbenchRecordKind>(kind: K, recordId?: string, signal?: AbortSignal) {
     const collection = recordStore(kind);
     const records: RecordStatus[] = [];
     if (recordId) {
