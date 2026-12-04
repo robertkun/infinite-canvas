@@ -56,7 +56,11 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     };
 
     return (
-        <article className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10" onClick={() => !editing && open()}>
+        <article
+            className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10"
+            data-selected={selected}
+            onClick={() => !editing && open()}
+        >
             <div className="flex items-start gap-3">
                 <input
                     type="checkbox"
@@ -72,9 +76,13 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                     <button
                         type="button"
                         className="min-w-0 cursor-pointer text-left"
+                        aria-pressed={selected}
+                        title={selected ? "再点一次取消选择" : "点击选择这个画布"}
                         onClick={(event) => {
+                            // 标题和选择框一样，只负责「选中」，不再进画布：
+                            // 想进画布点卡片的其它地方（下面几行、留白）。
                             event.stopPropagation();
-                            open();
+                            toggleSelected(project.id, !selected);
                         }}
                     >
                         <h2 className="truncate text-xl font-semibold">{project.title}</h2>

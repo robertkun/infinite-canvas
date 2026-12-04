@@ -17,3 +17,9 @@
 }
 .canvas-library [data-slot="input"]:hover { border-color: var(--generation-input-hover); }
 .canvas-library [data-slot="input"]:focus { border-color: var(--generation-input-focus); outline: 2px solid var(--workbench-button-focus); }
+
+/* 选中态：点标题或勾选择框都要看得出来，不然「点了没反应」。
+   用 inset 阴影而不是 border，避免选中瞬间卡片尺寸跳动。 */
+.canvas-library article[data-selected="true"] {
+    box-shadow: inset 0 0 0 2px light-dark(rgb(28 25 23 / 65%), rgb(245 245 244 / 70%));
+}
