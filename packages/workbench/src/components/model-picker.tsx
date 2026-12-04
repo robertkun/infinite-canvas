@@ -7,7 +7,7 @@ import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
-import { findGroupModel, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
+import { findGroupModel, matchModelOption, modelOptionLabel, modelOptionName, selectableModelsByCapability, type AiConfig } from "@workbench/stores/use-config-store";
 
 type ModelPickerProps = {
     id?: string;
@@ -35,7 +35,9 @@ export function ModelPicker({ id, config, value, onChange, capability, className
     const keyword = search.toLowerCase();
     const visibleOptions = useMemo(() => keyword ? options.filter((model) => `${modelOptionName(model)} ${modelProviderLabel(config, model)}`.toLowerCase().includes(keyword)) : options, [config, keyword, options]);
     const current = value || "";
-    const selected = current && options.includes(current) ? current : "";
+    // 存着裸模型名（manju 早期写的是 "mu-video"）时也要认出来，否则面板永远停在
+    // 「请先选择模型」。解析规则见 matchModelOption。
+    const selected = matchModelOption(current, options);
     const pickerPlaceholder = placeholder || "选择模型";
 
     useEffect(() => {

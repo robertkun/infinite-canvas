@@ -246,6 +246,22 @@ export function modelOptionName(value: string) {
     return decodeGroupModel(value)?.model || value;
 }
 
+/**
+ * 把存着的模型值对齐到选项里的「分组id::模型名」。
+ *
+ * 节点里可能存的是**裸模型名**：manju 早期往视频节点写的是 "mu-video"，
+ * 而选项一律是编码过的 "pipixia-main::mu-video"。裸名不在选项里，
+ * 选择器就会一直显示「请先选择模型」——明明渠道里有这个模型，看着像没配。
+ * 生成侧其实是认裸名的（findGroupModel 会按名字兜底），所以这里也只退回一步：
+ * 裸名唯一命中一个分组就用它；命中 0 个或好几个（无法确定）才算没有。
+ */
+export function matchModelOption(value: string, options: string[]) {
+    if (!value) return "";
+    if (options.includes(value)) return value;
+    const hits = options.filter((option) => modelOptionName(option) === value);
+    return hits.length === 1 ? hits[0] : "";
+}
+
 export function modelOptionLabel(config: AiConfig, value: string) {
     const decoded = decodeGroupModel(value);
     if (!decoded) return value;

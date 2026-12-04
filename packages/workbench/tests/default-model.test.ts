@@ -71,3 +71,18 @@ test("用户显式选过的视频模型不被默认值覆盖", async () => {
 test("选中的模型已从渠道删掉时保留原值，交给就绪检查报错", async () => {
     assert.equal(await apply(["wan-3-0", "mu-video"], "g1::seedance-2-5"), "seedance-2-5");
 });
+
+// 视频节点上存着裸模型名（manju 早期写 "mu-video"）时，选择器不能装作没选。
+// 现象：节点明明有模型、渠道里也有，面板却一直显示「请先选择模型」。
+test("存着裸模型名时能对上唯一的分组选项", async () => {
+    const { matchModelOption } = await store();
+    const options = ["pipixia-main::mu-video", "pipixia-main::wan-3-0"];
+    assert.equal(matchModelOption("mu-video", options), "pipixia-main::mu-video");
+    // 已经是编码形式：原样返回
+    assert.equal(matchModelOption("pipixia-main::mu-video", options), "pipixia-main::mu-video");
+    // 两个分组都有同名模型：无法确定，不能瞎猜
+    assert.equal(matchModelOption("mu-video", ["g1::mu-video", "g2::mu-video"]), "");
+    // 渠道里根本没有：保持「请先选择模型」
+    assert.equal(matchModelOption("seedance-9", options), "");
+    assert.equal(matchModelOption("", options), "");
+});
