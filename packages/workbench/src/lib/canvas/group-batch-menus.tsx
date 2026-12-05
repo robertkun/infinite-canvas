@@ -6,18 +6,24 @@ import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
-import { groupBatchPlan, runGroupBatch, type GroupBatchKind } from "./group-batch";
+import { groupBatchConcurrency, groupBatchPlan, runGroupBatch, type GroupBatchKind } from "./group-batch";
 
 /** 正在跑的组合（`groupId:kind`），防止连点两下发两份付费请求。 */
 const running = new Set<string>();
 /** 已经点过「停止」的组合：当前这个出完就不再开下一个。 */
 const stopRequests = new Set<string>();
 
-const stopAction = (key: string, name: string) => ({
+const stopAction = (key: string, name: string, kind: GroupBatchKind) => ({
     label: "停止",
     onClick: () => {
         stopRequests.add(key);
-        toast.info(`${name}：当前这个出完就停，不会再开下一个。`, workbenchMessageOptions.info);
+        toast.info(
+            // 图片是 4 张并发，说「当前这个」会让人以为只停下 1 张
+            kind === "image"
+                ? `${name}：已经在跑的那几张出完就停，不会再开新的。`
+                : `${name}：当前这个出完就停，不会再开下一个。`,
+            workbenchMessageOptions.info,
+        );
     },
 });
 
@@ -37,11 +43,13 @@ async function runWithToast(ctx: CanvasNodeContext, kind: GroupBatchKind) {
     }
     running.add(key);
     stopRequests.delete(key);
-    const toastId = toast.loading(`正在给${name}${KIND_VERB[kind]} 1/${plan.targets.length}`, { className: workbenchMessageOptions.info.className, action: stopAction(key, name) });
+    const parallel = (active: number) => (active > 1 ? `（${active} 张并发）` : "");
+    const workers = Math.min(groupBatchConcurrency(kind), plan.targets.length);
+    const toastId = toast.loading(`正在给${name}${KIND_VERB[kind]} 0/${plan.targets.length}${parallel(workers)}`, { className: workbenchMessageOptions.info.className, action: stopAction(key, name, kind) });
     try {
         const result = await runGroupBatch(ctx, plan, kind, {
             onProgress: (progress) => {
-                toast.loading(`正在给${name}${KIND_VERB[kind]} ${progress.index}/${progress.total}：${progress.title}`, { id: toastId, className: workbenchMessageOptions.info.className, action: stopAction(key, name) });
+                toast.loading(`正在给${name}${KIND_VERB[kind]} ${progress.index}/${progress.total}${parallel(progress.active)}：${progress.title}`, { id: toastId, className: workbenchMessageOptions.info.className, action: stopAction(key, name, kind) });
             },
             shouldStop: () => stopRequests.has(key),
         });

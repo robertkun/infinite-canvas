@@ -76,39 +76,85 @@ export function groupBatchPlan(
     return { total: members.length, done, targets, blocked };
 }
 
-export type GroupBatchProgress = { index: number; total: number; title: string };
+export type GroupBatchProgress = {
+    /** 已经出完的个数（成功 + 失败），不是「正在跑第几个」。 */
+    index: number;
+    total: number;
+    title: string;
+    /** 此刻还在跑的个数，用来在提示里说明并发。 */
+    active: number;
+};
+
+/** 分组批量出图的并发数：4 张一起跑。 */
+export const GROUP_IMAGE_CONCURRENCY = 4;
+/** 视频逐条串行：一条本身就是一次长时间提交，并发没收益还容易撞上限。 */
+export const GROUP_VIDEO_CONCURRENCY = 1;
+
+export const groupBatchConcurrency = (kind: GroupBatchKind) =>
+    kind === "image" ? GROUP_IMAGE_CONCURRENCY : GROUP_VIDEO_CONCURRENCY;
 
 /**
- * 串行跑完一个分组里这类节点中还没生成的那些。
- * 串行是因为 nodeGenerate 会等到这一张/这一段真正完成才 resolve，
- * 一次发十几个请求既不礼貌也容易撞模型并发上限。
+ * 跑完一个分组里这类节点中还没生成的那些。
+ *
+ * 图片 4 张并发：一张要等十几秒到一分钟，串行跑十张就是一炷香。
+ * 并发是安全的——`nodeGenerate` 的请求状态按**节点 id** 记账（`generationRequestsRef`
+ * 是 Map，taskId 是 crypto.randomUUID()），本来就能同时跑多个节点，自己手点也一样。
+ *
+ * 视频仍然串行：一条就是一次长时间提交，并发没有收益。
+ *
+ * 停止的语义是「不再开新的」：正在跑的那几张等它出完再收手，
+ * 半路掐断会留下一个状态不明、可能已经计费的节点。
  */
 export async function runGroupBatch(
     ctx: CanvasNodeContext,
     plan: GroupBatchPlan,
     kind: GroupBatchKind,
-    options: { onProgress?: (progress: GroupBatchProgress) => void; shouldStop?: () => boolean } = {},
+    options: {
+        onProgress?: (progress: GroupBatchProgress) => void;
+        shouldStop?: () => boolean;
+        /** 覆盖默认并发数，主要给测试用。 */
+        concurrency?: number;
+    } = {},
 ) {
+    const total = plan.targets.length;
     const failed: string[] = [];
     let done = 0;
+    let active = 0;
     let stopped = false;
-    for (const [index, target] of plan.targets.entries()) {
-        ctx.scope.signal.throwIfAborted();
-        // 只中断「下一个」：正在跑的这一张/这一段等它出完再收手，
-        // 半路掐断会留下一个状态不明、可能已经计费的节点。
-        if (options.shouldStop?.()) {
-            stopped = true;
-            break;
+    let aborted = false;
+    let cursor = 0;
+    if (!total) return { done: 0, failed, total, blocked: plan.blocked, stopped: false };
+    const workers = Math.min(Math.max(1, options.concurrency ?? groupBatchConcurrency(kind)), total);
+
+    const worker = async () => {
+        // 一个 worker 一旦拿到 abort，其余 worker 也立刻收手，不再领新任务
+        while (!aborted) {
+            ctx.scope.signal.throwIfAborted();
+            if (options.shouldStop?.()) {
+                stopped = true;
+                return;
+            }
+            const target = plan.targets[cursor];
+            if (!target) return;
+            cursor += 1;
+            active += 1;
+            try {
+                await ctx.commands.execute(nodeGenerate, { nodeId: target.id, mode: kind, prompt: target.prompt }, { scope: ctx.scope });
+                done += 1;
+            } catch (error) {
+                if (ctx.scope.signal.aborted) {
+                    aborted = true;
+                    throw error;
+                }
+                console.error("[canvas] group batch failed", target.title, error);
+                failed.push(target.title);
+            } finally {
+                active -= 1;
+            }
+            options.onProgress?.({ index: done + failed.length, total, title: target.title, active });
         }
-        options.onProgress?.({ index: index + 1, total: plan.targets.length, title: target.title });
-        try {
-            await ctx.commands.execute(nodeGenerate, { nodeId: target.id, mode: kind, prompt: target.prompt }, { scope: ctx.scope });
-            done += 1;
-        } catch (error) {
-            if (ctx.scope.signal.aborted) throw error;
-            console.error("[canvas] group batch failed", target.title, error);
-            failed.push(target.title);
-        }
-    }
-    return { done, failed, total: plan.targets.length, blocked: plan.blocked, stopped };
+    };
+
+    await Promise.all(Array.from({ length: workers }, () => worker()));
+    return { done, failed, total, blocked: plan.blocked, stopped };
 }
