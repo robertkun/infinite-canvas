@@ -8,6 +8,7 @@ import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot"
 import type { CanvasChangeSource } from "@infinite-canvas/plugin-sdk";
 import { storage } from "@workbench/services/storage/runtime";
 import { cloneNodeForCopy } from "@workbench/lib/canvas/node-copy";
+import { DEFAULT_CANVAS_ZOOM } from "@workbench/lib/canvas/canvas-zoom";
 import type { CanvasBackgroundMode } from "@workbench/lib/canvas-theme";
 import type { ViewportTransform } from "@workbench/types/canvas";
 
@@ -44,7 +45,7 @@ export type CanvasStore = {
     updateProject: (id: string, patch: Partial<CanvasProject>, commit?: CanvasSaveCommit) => void;
     savePluginDomain: (id: string, record: PluginProjectDomainRecord) => Promise<void>;
 };
-export const initialPreferences = { viewport: { x: 0, y: 0, k: 1 }, backgroundMode: "lines" as CanvasBackgroundMode, showImageInfo: false };
+export const initialPreferences = { viewport: { x: 0, y: 0, k: DEFAULT_CANVAS_ZOOM }, backgroundMode: "lines" as CanvasBackgroundMode, showImageInfo: false };
 type ProjectWrite = { project: CanvasProject | null; revision: number; commit?: CanvasSaveCommit; deletedAt?: string };
 type PreferenceValue = typeof initialPreferences | CanvasDeletedProject[];
 
@@ -268,7 +269,15 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
     async function restore(document: CanvasDocument) {
         if (!canvasDocumentSchema.safeParse(document).success) throw new StorageError("STORAGE_INVALID");
         const local = await preferences.getItem<typeof initialPreferences>(document.id);
-        return { ...document, ...initialPreferences, ...local } as CanvasProject;
+        const restored = { ...document, ...initialPreferences, ...local } as CanvasProject;
+        // 旧版本把「默认缩放」当 1（100%）存进了偏好里，那些记录分不出是
+        // 「用户真的选了 100%」还是「从没动过」。默认值既然改成了 50%，
+        // 就把恰好等于旧默认值的 k 一起拉过来：老画布一打开也是 50%。
+        // 用户自己调过的其它比例（150%、70%…）原样保留，不抢。
+        if (restored.viewport && restored.viewport.k === 1) {
+            restored.viewport = { ...restored.viewport, k: DEFAULT_CANVAS_ZOOM };
+        }
+        return restored;
     }
     async function readDeletions() {
         return projects.tombstones ? (await projects.tombstones()).map(({ key, deletedAt }) => ({ id: key, deletedAt })) : await preferences.getItem<CanvasDeletedProject[]>("deletedProjects") ?? [];

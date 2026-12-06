@@ -5,6 +5,7 @@ import type { Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { bindCanvasScope, runPluginCallback } from "@workbench/lib/plugins/runtime";
 import { focusViewportForNode } from "./canvas-node-geometry";
+import { DEFAULT_CANVAS_ZOOM } from "./canvas-zoom";
 import type { CanvasSession } from "./canvas-session";
 
 export type CanvasViewSnapshot = Readonly<{ tool: "select" | "pan"; miniMapOpen: boolean }>;
@@ -181,7 +182,8 @@ export function createCanvasView(session: CanvasSession, container: { readonly c
         resetViewport(canvas) {
             if (canvas.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
             const rect = getContainer().getBoundingClientRect();
-            canvas.setViewport({ x: rect.width / 2, y: rect.height / 2, k: 1 });
+            // 和「打开画布」的默认缩放保持一致：回到 50%，不是 100%。
+            canvas.setViewport({ x: rect.width / 2, y: rect.height / 2, k: DEFAULT_CANVAS_ZOOM });
             const result = canvas.getSnapshot();
             signal.throwIfAborted();
             onFocus();
