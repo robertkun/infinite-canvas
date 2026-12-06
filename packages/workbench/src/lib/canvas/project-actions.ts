@@ -3,7 +3,7 @@ import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 
 const deletions = new Map<string, Promise<void>>();
 
-function deleteProject(projectId: string) {
+function deleteProject(projectId: string, options?: { purgeFiles?: boolean }) {
     const pending = deletions.get(projectId);
     if (pending) return pending;
     const store = useCanvasStore.getState();
@@ -19,7 +19,7 @@ function deleteProject(projectId: string) {
             await stopAgentMessage([projectId]);
             await useAgentChatStore.getState().flush(projectId);
             await useAgentChatStore.getState().deleteProjectThreads([projectId]);
-            await store.deleteProjects([projectId]);
+            await store.deleteProjects([projectId], options);
         } catch (error) {
             store.failProjectDeletion([projectId]);
             throw error;
@@ -45,13 +45,13 @@ export async function renameProject(projectId: string, title: string) {
     await useCanvasStore.getState().flush(projectId);
 }
 
-export async function deleteProjects(projectIds: string[]) {
+export async function deleteProjects(projectIds: string[], options?: { purgeFiles?: boolean }) {
     const store = useCanvasStore.getState();
     if (!store.hydrated) throw new PluginError("PLUGIN_OPERATION_FAILED");
     const ids = [...new Set(projectIds)];
     if (!ids.length) return;
     if (ids.some((id) => !store.projects.some((project) => project.id === id) && !store.deletedProjects.some((project) => project.id === id))) throw new PluginError("PLUGIN_NOT_FOUND");
-    const results = await Promise.allSettled(ids.map(deleteProject));
+    const results = await Promise.allSettled(ids.map((id) => deleteProject(id, options)));
     const failure = results.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
 }

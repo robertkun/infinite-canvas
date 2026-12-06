@@ -40,7 +40,7 @@ export type CanvasStore = {
     renameProject: (id: string, title: string) => void;
     beginProjectDeletion: (ids: string[]) => void;
     failProjectDeletion: (ids: string[]) => void;
-    deleteProjects: (ids: string[]) => Promise<void>;
+    deleteProjects: (ids: string[], options?: { purgeFiles?: boolean }) => Promise<void>;
     replaceProjects: (projects: CanvasProject[], deletedProjects?: CanvasDeletedProject[]) => void;
     updateProject: (id: string, patch: Partial<CanvasProject>, commit?: CanvasSaveCommit) => void;
     savePluginDomain: (id: string, record: PluginProjectDomainRecord) => Promise<void>;
@@ -421,7 +421,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
             if (targets.length) set({ projectDeletions: { ...state.projectDeletions, ...Object.fromEntries(targets.map((id) => [id, "error" as const])) } });
             targets.forEach(refreshStatus);
         },
-        async deleteProjects(ids) {
+        async deleteProjects(ids, options) {
             get().beginProjectDeletion(ids);
             const targets = [...new Set(ids)];
             const operations = targets.map((id) => {
@@ -446,7 +446,10 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
                     }
                     if (projects.deleteProject) {
                         await (async () => {
-                            const record = await projects.deleteProject!(id, marked ? { expectedDocument: JSON.parse(saved.get(id) ?? "null") } : {});
+                            const record = await projects.deleteProject!(id, {
+                                ...(marked ? { expectedDocument: JSON.parse(saved.get(id) ?? "null") } : {}),
+                                ...(options?.purgeFiles ? { purgeFiles: true } : {}),
+                            });
                             if (record.value !== null) {
                                 showStoredProject(id, record.value, await restore(record.value), undefined, true);
                                 throw new PluginError("PLUGIN_CONFLICT");

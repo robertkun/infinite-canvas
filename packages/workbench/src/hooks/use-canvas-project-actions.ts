@@ -66,10 +66,10 @@ export function useCanvasProjectActions(viewKey: string, parentSignal?: AbortSig
             }
         }
     }, [reportFailure, scope]);
-    const deleteProjects = useCallback(async (projectIds: string[]) => {
+    const deleteProjects = useCallback(async (projectIds: string[], options?: { purgeFiles?: boolean }) => {
         if (!scope || scope.signal.aborted) return false;
         try {
-            await deleteCanvasProjects(projectIds);
+            await deleteCanvasProjects(projectIds, options);
             return !scope.signal.aborted;
         } catch (error) {
             reportFailure(error, scope, "画布尚未删除完成，请重试。");

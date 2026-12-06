@@ -65,7 +65,7 @@ export class FsStorage {
     private queue: Promise<unknown> = Promise.resolve();
     private listeners = new Set<(event: StorageChange) => void>();
     private closing = false;
-    private constructor(readonly directory: string, private readonly lock: FileHandle) {}
+    private constructor(readonly directory: string, private readonly lock: FileHandle, private readonly assetRoot: string = path.join(directory, "assets")) {}
 
     static async open(directory: string) {
         await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -73,14 +73,19 @@ export class FsStorage {
         try {
             if (!tryLock(lock.fd)) throw new StorageError("WORKSPACE_LOCKED");
             const manifest = path.join(directory, "workspace.json");
+        let assetRoot: string | undefined;
             try {
                 const data = JSON.parse(await readFile(manifest, "utf8"));
                 if (data.schemaVersion !== 1) throw new StorageError("STORAGE_INVALID");
+                // 生成物（图/视频/预览）可以单独放一个目录（用户放在 Downloads 下方便查看）。
+                if (typeof data.assetsDir === "string" && data.assetsDir.trim()) assetRoot = path.resolve(data.assetsDir);
             } catch (error) {
                 if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
                 await writeFile(manifest, JSON.stringify({ schemaVersion: 1, id: randomUUID() }, null, 2), { mode: 0o600 });
             }
-            return new FsStorage(directory, lock);
+            const resolved = assetRoot ?? path.join(directory, "assets");
+            await mkdir(resolved, { recursive: true, mode: 0o700 });
+            return new FsStorage(directory, lock, resolved);
         } catch (error) {
             await lock.close();
             throw error;
@@ -90,6 +95,12 @@ export class FsStorage {
     private collectionPath(collection: string) {
         const relative = collection.startsWith("plugin:") ? `${pluginData}/${safeName(collection.slice("plugin:".length))}` : collection.startsWith("plugin-files:") ? `${pluginFiles}/${safeName(collection.slice("plugin-files:".length))}` : directories[collection];
         if (!relative) throw new StorageError("STORAGE_INVALID");
+        return this.pathOf(relative);
+    }
+
+    /** assets/* 落在素材根（可能在工作区之外），其余都在工作区里。 */
+    private pathOf(relative: string) {
+        if (relative === "assets" || relative.startsWith("assets/")) return path.join(this.assetRoot, relative.slice("assets".length).replace(/^[/\\]/, ""));
         return path.join(this.directory, relative);
     }
 
@@ -148,6 +159,12 @@ export class FsStorage {
 
     async inspectUsage(): Promise<StorageUsage> {
         const [files, disk] = await Promise.all([readFileSizes(this.directory), statfs(this.directory)]);
+        if (this.assetRoot !== path.join(this.directory, "assets")) {
+            // 素材搬到工作区外了：单独扫一遍，按 assets/ 前缀并进来，统计口径不变。
+            for (const [name, size] of await readFileSizes(this.assetRoot)) {
+                files.set(name.startsWith("assets/") ? name : `assets/${name}`, size);
+            }
+        }
         const categories: StorageCategoryUsage[] = [];
         const takeFiles = (prefix: string) => {
             let bytes = 0;
@@ -187,7 +204,7 @@ export class FsStorage {
             }
             let files = 0, bytes = 0;
             for (const directory of [...binaryDirectories, ...fileDirectories]) {
-                for (const { base, row } of await readRows(path.join(this.directory, directory))) {
+                for (const { base, row } of await readRows(this.pathOf(directory))) {
                     if (used.has(row.key)) continue;
                     const file = binaryFile(base, (row.value as { mime: string }).mime);
                     bytes += (await stat(file)).size;
@@ -311,8 +328,39 @@ export class FsStorage {
             } else if (current && (current.value === null || (deletion.expectedDocument !== undefined && !isDeepStrictEqual(deletion.expectedDocument, current.value)))) {
                 return current;
             }
-            return this.replace("projects", { key, value: null, deletedAt: deletion.deletedAt ?? new Date().toISOString() }, clientId);
+            const record = await this.replace("projects", { key, value: null, deletedAt: deletion.deletedAt ?? new Date().toISOString() }, clientId);
+            // 默认只删画布记录，原件留在磁盘上；用户勾了「同时删除本地文件」才动它们。
+            if (deletion.purgeFiles && current?.value) await this.purgeProjectAssets(key, current.value, clientId);
+            return record;
         });
+    }
+
+    /**
+     * 删掉「只有这个画布在用」的原件。
+     * 原件按内容 sha256 去重，不同画布可能共用同一张图 —— 所以先把别的活画布引用的 key 全收进来，
+     * 再只删剩下的。共用的一张都不动。
+     */
+    private async purgeProjectAssets(deletingKey: string, document: unknown, clientId: string) {
+        const mine = collectStringValues(document);
+        if (!mine.size) return { files: 0, bytes: 0 };
+        const alive = new Set<string>();
+        for (const row of await this.list("projects")) {
+            if (row.key === deletingKey || row.value == null) continue;
+            collectStringValues(row.value, alive);
+        }
+        let files = 0, bytes = 0;
+        for (const collection of ["images", "previews", "media"]) {
+            for (const { base, row } of await readRows(this.collectionPath(collection))) {
+                if (!mine.has(row.key) || alive.has(row.key)) continue;
+                const file = binaryFile(base, (row.value as { mime: string }).mime);
+                try { bytes += (await stat(file)).size; } catch { /* 原件可能已经不在了 */ }
+                await rm(`${base}.json`, { force: true });
+                await rm(file, { force: true });
+                this.notify(collection, row.key, clientId);
+                files += 1;
+            }
+        }
+        return { files, bytes };
     }
 
     save(collection: string, key: string, value: unknown, clientId: string) {

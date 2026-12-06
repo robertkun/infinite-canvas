@@ -7,10 +7,12 @@ import { mapCanvasResources } from "./canvas/ops/archive-resources.js";
 export const storageWriteSchema = z.object({ value: z.unknown(), clientId: z.string() });
 export type StorageWrite = z.infer<typeof storageWriteSchema>;
 /** 同步重放按删除时刻合并。普通首次删除无条件执行，重试只针对原来保存的版本。 */
-export type ProjectDeletion = { deletedAt: string; expectedDocument?: never } | { deletedAt?: never; expectedDocument?: CanvasDocument | null };
+export type ProjectDeletion =
+    | { deletedAt: string; expectedDocument?: never; purgeFiles?: boolean }
+    | { deletedAt?: never; expectedDocument?: CanvasDocument | null; purgeFiles?: boolean };
 export const projectDeletionSchema = z.union([
-    z.object({ deletedAt: z.string().refine((value) => Number.isFinite(Date.parse(value))) }).strict(),
-    z.object({ expectedDocument: z.custom<CanvasDocument>((value) => canvasDocumentSchema.safeParse(value).success).nullable().optional() }).strict(),
+    z.object({ deletedAt: z.string().refine((value) => Number.isFinite(Date.parse(value))), purgeFiles: z.boolean().optional() }).strict(),
+    z.object({ expectedDocument: z.custom<CanvasDocument>((value) => canvasDocumentSchema.safeParse(value).success).nullable().optional(), purgeFiles: z.boolean().optional() }).strict(),
 ]);
 
 /**
