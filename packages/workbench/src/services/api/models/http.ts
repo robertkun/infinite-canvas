@@ -1,3 +1,4 @@
+import { compactImageKey } from "@workbench/services/reference-compact";
 import { createParser } from "eventsource-parser";
 import { assertModelTaskTarget, modelAssetUrl, modelErrorMessages, ModelExecutionError, type LocalModelRequest, type ModelAsset, type ModelErrorCode, type ModelMediaInput, type ModelSource, type ModelStreamEvent, type ModelTask } from "@infinite-canvas/shared/model-http";
 import type { ModelCall, ModelTextEvent } from "@infinite-canvas/shared/model-execution";
@@ -133,10 +134,14 @@ const tasks: NonNullable<ModelAdapter["tasks"]> = {
 export function createHttpModels(): ModelAdapter {
     async function source(input: ModelMediaInput, collection: "images" | "media", signal?: AbortSignal): Promise<ModelSource> {
         signal?.throwIfAborted();
-        if (input.storageKey) return { collection, key: input.storageKey };
+        // 参考图瘦身：只重编码成 JPEG，**分辨率不动**（详见 services/reference-compact.ts）。
+        // 原来直接把 storageKey 原样交给服务端，服务端读到的是 2048×1152 的无损 PNG（单张 3.8MB），
+        // 4 张 = 10MB，而模型链路的上行只有约 100KB/s → 100 秒纯上传，稍抖就超时。
+        // 换 JPEG q92 后是 1.46MB / 15 秒，脸的像素数一个都没少。
+        if (input.storageKey) return { collection, key: await compactImageKey(input.storageKey, collection, signal) };
         if (!input.url) throw new ModelExecutionError("MODEL_REFERENCE_MISSING");
         const saved = storedAssetFromUrl(input.url);
-        if (saved) return saved;
+        if (saved) return { collection: saved.collection, key: await compactImageKey(saved.key, saved.collection, signal) };
         if (/^https?:/.test(input.url)) return { url: input.url };
         if (!/^(blob:|data:)/.test(input.url)) throw new ModelExecutionError("MODEL_REFERENCE_MISSING");
         try {
@@ -145,7 +150,7 @@ export function createHttpModels(): ModelAdapter {
             const key = `reference:${crypto.randomUUID()}`;
             await storage[collection].setItem(key, await response.blob());
             signal?.throwIfAborted();
-            return { collection, key };
+            return { collection, key: await compactImageKey(key, collection, signal) };
         } catch {
             signal?.throwIfAborted();
             throw new ModelExecutionError("MODEL_REFERENCE_MISSING");
