@@ -14,6 +14,7 @@ import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-sp
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { prepareImage } from "@workbench/lib/canvas/canvas-session-media";
+import { gradeGeneratedImage } from "@workbench/lib/canvas/film-grade";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { emitPluginEvent } from "@workbench/lib/plugins/runtime";
 import { getNodeDefinition, getNodeSpec, readNodeResource } from "@workbench/lib/canvas/node-registry";
@@ -116,7 +117,16 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
 
     const applyImageResult = useCallback<ApplyCanvasImageResult>(async ({ nodeId, signal, taskId }, url, update, onAccepted) => {
         if (taskId && !task.canApply(taskId, nodeId, signal)) throw new ModelExecutionError("MODEL_TASK_CONFLICT");
-        const image = await prepareImage(url, signal);
+        // 出图之后按原片实测的亮度分布做一次**确定性**调色兜底（见 lib/canvas/film-grade.ts）。
+        // 之所以非得用代码：提示词里已经写了「暗部接近死黑 / 明显暗角 / 胶片粗颗粒 / 高饱和」，
+        // 实测模型只照做一半（镜01 暖度 +36 对原片 +60、近黑 3% 对 21%，越改越少）。
+        // 亮度分布是像素统计量，模型没有这个测量能力，曲线有。
+        // 只挂在这一条路上：prepareImage 还负责用户导入、粘贴、视频抽帧，不能染色。
+        const graded = await gradeGeneratedImage(url, signal).catch((error: unknown) => {
+            console.warn("[film-grade] 调色跳过，按原图落盘：", error);
+            return url;
+        });
+        const image = await prepareImage(graded, signal);
         signal.throwIfAborted();
         const revision = session.getSnapshot().revision;
         try {
