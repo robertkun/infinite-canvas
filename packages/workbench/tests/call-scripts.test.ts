@@ -775,6 +775,35 @@ const videoFixtures: VideoFixture[] = [
         completed: { status: "completed", is_final: true, output_url: videoUrl, data: [{ url: videoUrl, type: "video" }] },
         invalid: { audios: [audioUrl] },
     },
+    {
+        id: "media-video",
+        create: {
+            name: "media 协议：参数放 params，创建返回 task_id",
+            steps: [{
+                method: "post", url: root + "/v1/media/generate", headers: bearer,
+                data: {
+                    model: "test-model",
+                    prompt: "测试提示词",
+                    params: {
+                        duration: "6",
+                        aspect_ratio: "16:9",
+                        mode: "text-to-video",
+                    },
+                },
+                response: { code: 200, msg: "任务创建成功", data: { task_id: "task-1", status: "pending", is_final: false } },
+            }],
+            result: { id: "task-1" },
+        },
+        query: { method: "get", url: root + "/v1/tasks/task-1", headers: bearer },
+        // 人工审核是第五种 status，但不是终态：靠 is_final 判，不枚举 status。
+        pending: [
+            { status: "pending", is_final: false },
+            { status: "processing", is_final: false, progress: 40 },
+            { status: "needs_review", is_final: false },
+        ],
+        failed: { status: "failed", is_final: true, error: "内容审核未通过" },
+        completed: { status: "completed", is_final: true, output_url: videoUrl },
+    },
 ];
 
 for (const video of videoFixtures) {
@@ -807,6 +836,42 @@ for (const video of videoFixtures) {
         ],
     });
 }
+
+// media 协议：按手上有什么素材切模式，时长夹到 4~15 秒。
+const media = fixtures.find((fixture) => fixture.id === "media-video")!;
+const mediaFixture = videoFixtures.find((fixture) => fixture.id === "media-video")!;
+const mediaCreate = media.cases[0].steps[0];
+const mediaBody = (params: Record<string, unknown>) => ({ model: "test-model", prompt: "测试提示词", params });
+for (const sample of [
+    { name: "单图走首帧", input: { images: [imageUrl] }, params: { duration: "6", aspect_ratio: "16:9", mode: "first-frame", images: [imageUrl] } },
+    { name: "两图走首尾帧", input: { images: [imageUrl, lastImageUrl] }, params: { duration: "6", aspect_ratio: "16:9", mode: "first-last", images: [imageUrl, lastImageUrl] } },
+    { name: "带参考视频走多模态参考", input: { images: [imageUrl], videos: [videoUrl] }, params: { duration: "6", aspect_ratio: "16:9", mode: "reference", images: [imageUrl], videos: [videoUrl] } },
+    { name: "不足 4 秒按 4 秒提交", input: { options: { seconds: "2" } }, params: { duration: "4", aspect_ratio: "16:9", mode: "text-to-video" } },
+    { name: "超过 15 秒按 15 秒提交", input: { options: { seconds: "90" } }, params: { duration: "15", aspect_ratio: "16:9", mode: "text-to-video" } },
+] as const) {
+    media.cases.push({
+        name: sample.name,
+        input: sample.input as Input,
+        steps: [{ ...mediaCreate, data: mediaBody(sample.params as Record<string, unknown>) }],
+        result: { id: "task-1" },
+    });
+}
+media.cases.push({
+    name: "创建返回非 200 码时不当作成功",
+    steps: [{ ...mediaCreate, response: { code: 500, msg: "余额不足" } }],
+    error: /余额不足/,
+});
+media.cases.push({
+    name: "缺少任务号时不返回成功",
+    steps: [{ ...mediaCreate, response: { code: 200, data: {} } }],
+    error: /video request failed/,
+});
+media.cases.push({
+    name: "完成态没有成品地址不当作成功",
+    input: { taskId: "task-1" },
+    steps: [{ ...mediaFixture.query, response: { status: "completed", is_final: true } }],
+    result: { status: "failed" },
+});
 
 const wan = fixtures.find((fixture) => fixture.id === "wan-video")!;
 const wanModes = [
