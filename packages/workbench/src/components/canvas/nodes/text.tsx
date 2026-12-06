@@ -49,7 +49,7 @@ export function TextContent({ ctx }: CanvasNodeContentProps) {
 
     if (!texts.length && !content && node.metadata?.status === "loading") return <TextSlotStatus ctx={ctx} text={{ id: node.id, content: "", status: "loading" }} />;
     if (!texts.length && node.metadata?.status === "error") return <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
-        <div className="text-xs leading-5 text-destructive">{node.metadata.errorDetails || "生成失败"}</div>
+        <div className="line-clamp-4 text-xs leading-5 text-destructive" title={node.metadata.errorDetails || "生成失败"}>{node.metadata.errorDetails || "生成失败"}</div>
         <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onClick={(event) => { event.stopPropagation(); void ctx.commands.execute(nodeRetry, { nodeId: node.id }, { scope: ctx.scope }).catch((error) => { if (!ctx.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }); }}>
             <RefreshCw className="size-3.5" />重试
         </button>
@@ -95,7 +95,7 @@ function TextSlotStatus({ ctx, text }: { ctx: CanvasNodeContext; text: TextSlot 
     const failed = text.status === "error";
     const loading = text.status === "loading";
     return <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center" style={{ background: theme.node.fill, color: failed ? theme.node.text : theme.node.activeStroke }}>
-        {failed ? <span className="text-xs leading-5">{text.errorDetails || "生成失败"}</span> : loading ? <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} /> : <span className="text-xs">没有返回内容</span>}
+        {failed ? <span className="line-clamp-4 text-xs leading-5" title={text.errorDetails || "生成失败"}>{text.errorDetails || "生成失败"}</span> : loading ? <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} /> : <span className="text-xs">没有返回内容</span>}
         {loading ? <GeneratingLabel nodeKey={`text:${ctx.node.id}:${text.id}`} active /> : null}
     </div>;
 }

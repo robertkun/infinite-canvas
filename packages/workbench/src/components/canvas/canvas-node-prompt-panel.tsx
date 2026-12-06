@@ -22,7 +22,7 @@ import { type CanvasGenerationMode, type CanvasNodeData } from "@infinite-canvas
 import type { CanvasNodeContext, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk/builtin";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
-import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
+import { describePluginError } from "@infinite-canvas/shared/plugins";
 import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
 import { applyNodeConfigPatch } from "@workbench/lib/canvas/canvas-node-factory";
 import { isNodeGenerationStopped } from "@workbench/lib/canvas/confirm-node-stop";
@@ -53,7 +53,10 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
     const [expanded, setExpanded] = useState(false);
-    const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); };
+    // 用 describePluginError：PluginError 的 message 永远是「插件操作未完成，请重试或
+    // 联系插件作者」，真实原因（参考图 403 / 本地素材丢了 / 模型拒了）在 cause 里，
+    // 不拆开用户根本看不出该换什么。
+    const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(describePluginError(error), workbenchMessageOptions.error); };
     const onConfigChange = (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
         const current = ctx.getNode(nodeId);
         if (!current) return;

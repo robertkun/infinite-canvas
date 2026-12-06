@@ -147,8 +147,9 @@ export function CanvasNodeInfoModal({ node, open, onClose }: { node: CanvasNodeD
                             {node.metadata?.webVideoTask ? <InfoRow label="任务 ID" value={node.metadata.webVideoTask.id} /> : null}
                             {imageBytes ? <InfoRow label="图片大小" value={formatBytes(imageBytes)} /> : null}
                             {node.metadata?.errorDetails ? (
-                                <div className="rounded-lg border p-3 text-red-400" style={{ borderColor: theme.node.stroke }}>
-                                    {node.metadata.errorDetails}
+                                <div className="rounded-lg border p-3" style={{ borderColor: theme.node.stroke }}>
+                                    <div className="mb-1 text-[11px] uppercase tracking-wide opacity-60">失败原因</div>
+                                    <div className="whitespace-pre-wrap break-words text-red-400">{node.metadata.errorDetails}</div>
                                 </div>
                             ) : null}
                         </div>

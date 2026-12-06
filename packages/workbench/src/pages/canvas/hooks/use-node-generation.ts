@@ -7,7 +7,7 @@ import { nanoid } from "nanoid";
 import type { CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { bindHostActions } from "@workbench/lib/canvas/host-actions";
 import { commands, nodeGenerate, nodeRetry, nodeStop, nodeOpenPanel, nodeSetTextContent } from "@infinite-canvas/plugin-sdk/builtin";
-import { PluginError, getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
+import { PluginError, describePluginError } from "@infinite-canvas/shared/plugins";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { CanvasNodeType, isCanvasTaskBinding, isWebVideoTaskOwner, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeImage, type CanvasNodeText, type CanvasWebVideoTask } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
@@ -49,7 +49,7 @@ const NODE_STATUS_ERROR = "error" as const;
 
 function generationErrorMessage(error: unknown) {
     console.error("[canvas] node generation", error);
-    return error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
+    return error instanceof ModelExecutionError ? error.message : describePluginError(error);
 }
 
 function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: CanvasNodeData["metadata"] = {}): CanvasNodeData {
@@ -548,7 +548,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                     );
                     if (resultAccepted) return;
                     if (failedReceipt) throw failedReceipt.reason;
-                    if (hasFailure) toast.error(firstError || "生成失败", workbenchMessageOptions.error);
+                    // 全部失败：原来这里只抛一个空壳 PluginError，外层就把真实原因洗成
+                    // 「插件操作未完成」。把 firstError（第一张的真实报错）当 cause 带上，
+                    // generationErrorMessage() 会把它显出来。
+                    if (hasFailure) throw new PluginError("PLUGIN_OPERATION_FAILED", { cause: new Error(firstError || "全部图片生成失败") });
                     throw new PluginError("PLUGIN_OPERATION_FAILED");
                 }
 

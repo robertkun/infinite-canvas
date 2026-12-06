@@ -47,11 +47,17 @@ export function toModelError(error: unknown, proxied?: ScriptHost["proxied"]) {
     if (axios.isAxiosError(error) && !error.response && error.code === "ERR_NETWORK" && error.config?.url && proxied?.(error.config.url)) return new ModelExecutionError("MODEL_PROXY");
     const response = axios.isAxiosError(error) ? error.response : error instanceof Error ? error.cause as { status?: number; data?: unknown } | undefined : undefined;
     const status = response?.status;
-    const networkCode = axios.isAxiosError(error) ? error.code : undefined;
-    console.warn("Model call failed", { status, code: networkCode, name: error instanceof Error ? error.name : "Error" });
+    // 调用脚本会在抛出前把 axios 错误包一层（例如把「timeout of 120000ms exceeded」
+    // 换成中文提示），这时 error 已经不是 AxiosError，但 code 还挂在原属性上。
+    // 不读它的话，超时会被当成 MODEL_FAILED，而且真实原因被整个丢掉——实测两次
+    // 120 秒超时只显示「本次生成未完成，请检查模型配置或稍后重试。」，看日志也查不出来。
+    const networkCode = axios.isAxiosError(error) ? error.code : error instanceof Error ? (error as Error & { code?: string }).code : undefined;
     const message = error instanceof Error ? error.message : "";
+    console.warn("Model call failed", { status, code: networkCode, name: error instanceof Error ? error.name : "Error", message: message.slice(0, 300) });
+    // message 本身就是错误码时（调用脚本可以 throw new Error("MODEL_TIMEOUT")），不要再把它当说明重复一遍。
+    const named = Object.hasOwn(modelErrorMessages, message);
     let code: ModelErrorCode = "MODEL_FAILED";
-    if (Object.hasOwn(modelErrorMessages, message)) code = message as ModelErrorCode;
+    if (named) code = message as ModelErrorCode;
     else if (axios.isAxiosError(error) && error.response?.data?.error?.code === "invalid_api_key") code = "MODEL_INVALID_KEY";
     else if (status === 401 || status === 403) code = "MODEL_AUTH";
     else if (status === 429) code = "MODEL_LIMITED";
@@ -60,7 +66,9 @@ export function toModelError(error: unknown, proxied?: ScriptHost["proxied"]) {
     else if (status === 503) code = "MODEL_BUSY";
     else if (networkCode === "ECONNABORTED" || networkCode === "ETIMEDOUT") code = "MODEL_TIMEOUT";
     else if (axios.isAxiosError(error) && !error.response) code = "MODEL_NETWORK";
-    return new ModelExecutionError(code, getModelErrorMessage(response?.data) ?? (axios.isAxiosError(error) ? error.message : undefined));
+    // 普通 Error 的 message 就是唯一的原因（调用脚本自己写的说明），绝不能丢成 undefined。
+    const detail = getModelErrorMessage(response?.data) ?? (named ? undefined : message || undefined);
+    return new ModelExecutionError(code, detail);
 }
 
 export function assertCallScript(saved: SavedCallScripts, call: ModelRun["call"], capability: ModelCapability) {

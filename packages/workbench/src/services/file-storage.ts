@@ -58,13 +58,20 @@ export async function readMediaBlob(storageKey: string | undefined, url: string 
     try {
         if (storageKey) {
             const blob = await store.getItem<Blob>(storageKey);
-            if (!blob) throw new PluginError("PLUGIN_NOT_FOUND");
+            // 本地素材丢了跟「插件已不可用」是两件事，得说清楚是哪一份没了
+            if (!blob) throw new PluginError("PLUGIN_NOT_FOUND", { cause: new Error(`本地素材已不存在：${storageKey}`) });
             return blob;
         }
-        if (!url) throw new PluginError("PLUGIN_NOT_FOUND");
+        if (!url) throw new PluginError("PLUGIN_NOT_FOUND", { cause: new Error("这条素材既没有本地副本也没有地址") });
         const response = await fetch(network.url(url), { signal });
         signal?.throwIfAborted();
-        if (!response.ok) throw new PluginError("PLUGIN_OPERATION_FAILED");
+        // 以前这里只抛一个空壳 PLUGIN_OPERATION_FAILED，页面上就只显示
+        // 「插件操作未完成」，连是 403 还是 404 都看不出来。带上状态码和主机名，
+        // 外层的 generationErrorMessage() 才能把真实原因显给用户。
+        if (!response.ok) {
+            const host = (() => { try { return new URL(network.url(url)).host; } catch { return "外部地址"; } })();
+            throw new PluginError("PLUGIN_OPERATION_FAILED", { cause: new Error(`读取素材失败 HTTP ${response.status}（${host}）`) });
+        }
         return await response.blob();
     } finally { signal?.throwIfAborted(); }
 }

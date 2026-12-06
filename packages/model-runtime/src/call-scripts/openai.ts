@@ -100,11 +100,21 @@ if (!base) throw new Error("渠道没配置 baseUrl");
 const root = base.replace(/\/v1$/i, "");
 const auth = { Authorization: "Bearer " + apiKey };
 // axios 的原文是「timeout of 60000ms exceeded」，换成能看懂的秒数
+// 并且把错误码带回给上层：不带 code 的话，toModelError 认不出这是超时，
+// 会被兜底成 MODEL_FAILED，界面上只剩「本次生成未完成，请检查模型配置」，
+// 明明等了 4 分钟却说是配置问题。
 const friendly = (error, seconds) => {
     const message = error instanceof Error ? error.message : String(error);
-    if (/timeout of \d+ms exceeded/i.test(message)) return new Error("上游 " + seconds + " 秒没有响应，已中止（可重试）");
+    if (/timeout of \d+ms exceeded/i.test(message)) {
+        const timeout = new Error("上游 " + seconds + " 秒没有响应，已中止（可重试）");
+        timeout.code = "ECONNABORTED";
+        return timeout;
+    }
     return error;
 };
+// 超时与断网是「这条线路传不动」，换一个同样大的请求重试没有意义。
+const transportFailed = (error) =>
+    !!error && (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT" || error.code === "ERR_NETWORK");
 if (size) {
     const [width, height] = size.split("x").map(Number);
     if (
@@ -135,12 +145,13 @@ const uploadRefs = async () => {
         const form = new FormData();
         form.append("file", await utils.toBlob(image), "ref.png");
         form.append("purpose", "reference");
-        // 2MB 的参考图上传要十几秒，别用 20 秒卡它
+        // 参考图上传是这条链路最慢的一步：实测皮皮虾AI 的上行卡在约 115KB/s，
+        // 3MB 的参考图光上传就要 26 秒。原来给 120 秒，一张图能卡两分钟。
         let uploaded;
         try {
-            uploaded = await utils.request({ method: "post", url: root + "/v1/files", headers: auth, data: form, timeout: 120000 });
+            uploaded = await utils.request({ method: "post", url: root + "/v1/files", headers: auth, data: form, timeout: 60000 });
         } catch (error) {
-            throw friendly(error, 120);
+            throw friendly(error, 60);
         }
         const url = uploaded?.url || uploaded?.data?.url || uploaded?.URL || "";
         if (!url) throw new Error("参考图上传没拿到 url：" + JSON.stringify(uploaded).slice(0, 160));
@@ -150,25 +161,33 @@ const uploadRefs = async () => {
 };
 let attachments = [];
 let uploadNote = "";
+let uploadError = null;
 if (images.length) {
     try {
         attachments = await uploadRefs();
     } catch (error) {
         uploadNote = error instanceof Error ? error.message : String(error);
+        uploadError = error;
     }
 }
 
 // 2) 上传失败兜底：同步编辑，直接把参考图 multipart 发过去
+//    仅限「上传接口存在但不给用」的情况（401/403/404 这类有状态码的快速失败）。
+//    如果是超时或断网，说明这条线路压根传不动 3MB 的 body，再用同样大的请求
+//    走一次同步编辑只会白等第二个超时（实测 120 + 120 = 4 分钟），直接报上去。
 if (images.length && !attachments.length) {
+    if (transportFailed(uploadError)) throw uploadError;
     const form = new FormData();
     for (const [key, value] of Object.entries(params0)) form.set(key, String(value));
     const field = images.length > 1 ? "image[]" : "image";
     for (const image of images) form.append(field, await utils.toBlob(image), "ref.png");
     let data;
     try {
-        data = await utils.request({ method: "post", url: utils.http.url("/images/edits"), headers: auth, data: form, timeout: 120000 });
+        // 这条预算要装两件事：把参考图传上去（实测 3MB 要 27 秒）＋ 模型出图（常见 60~90 秒）。
+        // 原来只给 120 秒，等于上传完只剩 90 秒，网络稍差就自己撞超时。
+        data = await utils.request({ method: "post", url: utils.http.url("/images/edits"), headers: auth, data: form, timeout: 240000 });
     } catch (error) {
-        throw friendly(error, 120);
+        throw friendly(error, 240);
     }
     if (data?.error || (data?.code !== undefined && data.code !== 0)) {
         const detail = typeof data.error === "string" ? data.error : data.error?.message || data.message;

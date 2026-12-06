@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import type { CanvasNodeContext, ResolvedNodeTool } from "@infinite-canvas/plugin-sdk";
 import { nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
-import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
+import { describePluginError } from "@infinite-canvas/shared/plugins";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { groupBatchConcurrency, groupBatchPlan, runGroupBatch, type GroupBatchKind } from "./group-batch";
@@ -58,13 +58,16 @@ async function runWithToast(ctx: CanvasNodeContext, kind: GroupBatchKind) {
         if (result.stopped) {
             toast.info(`${name}：已停止，做完 ${result.done} 个，还剩 ${remaining} 个。再点按钮会从剩下的接着跑。`, { id: toastId, ...workbenchMessageOptions.info });
         } else if (result.failed.length) {
-            toast.warning(`${name}：${result.done}/${result.total} 成功，失败 ${result.failed.length} 个${blockedNote}。可以单独点开重试。`, { id: toastId, ...workbenchMessageOptions.warning });
+            // 失败原因必须写出来：只说「失败 3 个」，用户不知道是参考图读不到、
+            // 模型没配、还是被限流，根本没法处理。
+            const why = result.firstError ? `：${result.firstError}` : "";
+            toast.warning(`${name}：${result.done}/${result.total} 成功，失败 ${result.failed.length} 个${blockedNote}${why}。可以单独点开重试。`, { id: toastId, ...workbenchMessageOptions.warning });
         } else {
             toast.success(`${name}的${KIND_LABEL[kind]}全部生成完（${result.done} 个）${blockedNote}。`, { id: toastId, ...workbenchMessageOptions.success });
         }
     } catch (error) {
         if (ctx.scope.signal.aborted) return;
-        toast.error(`${KIND_VERB[kind]}中断：${getPluginErrorMessage(error)}`, { id: toastId, ...workbenchMessageOptions.error });
+        toast.error(`${KIND_VERB[kind]}中断：${describePluginError(error)}`, { id: toastId, ...workbenchMessageOptions.error });
     } finally {
         running.delete(key);
         stopRequests.delete(key);

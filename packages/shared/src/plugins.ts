@@ -139,6 +139,34 @@ export function getPluginErrorMessage(error: unknown) {
 }
 
 /**
+ * 给用户看的错误文案：优先用**最内层的真实原因**。
+ *
+ * `PluginError` 的 message 永远是那句固定文案（见 `pluginErrorMessages`），
+ * 真正的原因只能放进 `cause`。于是页面上一律只显示「插件操作未完成，请重试
+ * 或联系插件作者」——用户既不知道是参考图 403、还是本地素材丢了、还是模型拒了，
+ * 连重试都不知道该换什么。这里把 cause 链拆开，取最后一个有内容的作为文案；
+ * 只要有真实原因就优先用它，实在没有才退回固定文案。
+ *
+ * 与插件侧 `video-factory-tools/log.ts` 的 `formatError()` 同一个思路。
+ */
+export function describePluginError(error: unknown): string {
+    const text = (value: unknown) => (value instanceof Error ? value.message : typeof value === "string" ? value : "").trim();
+    const chain: unknown[] = [];
+    let cursor: unknown = error;
+    for (let depth = 0; cursor && depth < 6; depth += 1) {
+        chain.push(cursor);
+        const next = cursor instanceof Error ? (cursor as Error & { cause?: unknown }).cause : undefined;
+        if (!next || next === cursor) break;
+        cursor = next;
+    }
+    const inner = [...chain].reverse().find((item) => {
+        const message = text(item);
+        return Boolean(message) && !/插件操作未完成|PLUGIN_OPERATION_FAILED/.test(message);
+    });
+    return text(inner) || getPluginErrorMessage(error);
+}
+
+/**
  * 浏览器与本地安装服务的公共能力，均使用 npm 包与明确版本。
  */
 export interface PluginAdapter {

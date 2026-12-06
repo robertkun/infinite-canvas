@@ -1,5 +1,6 @@
 import type { CanvasNodeContext } from "@infinite-canvas/plugin-sdk";
 import { nodeGenerate } from "@infinite-canvas/plugin-sdk/builtin";
+import { describePluginError } from "@infinite-canvas/shared/plugins";
 
 export type GroupBatchKind = "image" | "video";
 
@@ -118,6 +119,8 @@ export async function runGroupBatch(
 ) {
     const total = plan.targets.length;
     const failed: string[] = [];
+    // 失败原因也要带回来：只报「失败 3 个」而不说为什么，用户只能干瞪眼。
+    let firstError = "";
     let done = 0;
     let active = 0;
     let stopped = false;
@@ -148,6 +151,7 @@ export async function runGroupBatch(
                 }
                 console.error("[canvas] group batch failed", target.title, error);
                 failed.push(target.title);
+                if (!firstError) firstError = describePluginError(error);
             } finally {
                 active -= 1;
             }
@@ -156,5 +160,5 @@ export async function runGroupBatch(
     };
 
     await Promise.all(Array.from({ length: workers }, () => worker()));
-    return { done, failed, total, blocked: plan.blocked, stopped };
+    return { done, failed, firstError, total, blocked: plan.blocked, stopped };
 }

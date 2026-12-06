@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { assertModelTaskTarget, ModelExecutionError, modelAssetUrl, type ModelTask, type ModelTaskTarget } from "@infinite-canvas/shared/model-http";
+import { describePluginError } from "@infinite-canvas/shared/plugins";
 import { CanvasNodeType, isCanvasTaskBinding, type CanvasNodeData, type CanvasNodeMetadata, type CanvasTaskBinding } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { imageMetadata, audioMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
@@ -113,7 +114,10 @@ export function useCanvasTasks(session: CanvasSession, cancel: (signal: AbortSig
     }
 
     function publishFailure(item: LiveTask, signal: AbortSignal, error: unknown, keep: boolean) {
-        publish(item, signal, { status: "error", errorDetails: error instanceof ModelExecutionError ? error.message : "暂时无法读取生成结果，请重新打开画布。" }, keep);
+        // 与出图路径用同一个出口：ModelExecutionError 直接用它的 message（服务端已经把真实原因
+        // 放进 detail 了），其它错误走 describePluginError 拆 cause 链。别再统一糊成
+        // 「暂时无法读取生成结果」——那句话对排查毫无用处。
+        publish(item, signal, { status: "error", errorDetails: error instanceof ModelExecutionError ? error.message : describePluginError(error) }, keep);
         return false;
     }
 

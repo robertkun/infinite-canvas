@@ -31,7 +31,13 @@ export function registerImageNodeActions(session: CanvasSession, copyText: Retur
         nodeCopyPrompt: async ({ nodeId }, context) => {
             const prompt = getNode(nodeId, context).metadata?.prompt;
             if (!prompt) throw new PluginError("PLUGIN_NOT_FOUND");
-            if (!await copyText(prompt, "提示词已复制", context.signal)) throw new PluginError("PLUGIN_OPERATION_FAILED");
+            // 剪贴板在跨域 iframe（导演台→画布 标签页）里默认被拒，
+            // 以前只抛一个空壳 PLUGIN_OPERATION_FAILED，页面上就显示「插件操作未完成」，
+            // 用户完全不知道是被剪贴板权限拦了。带上原因，外层会原样显示。
+            if (!await copyText(prompt, "提示词已复制", context.signal)) {
+                if (!context.signal.aborted) throw new PluginError("PLUGIN_OPERATION_FAILED", { cause: new Error("浏览器拒绝了剪贴板写入：标签页里需要先允许剪贴板权限，或把画布在新窗口打开") });
+                throw new PluginError("PLUGIN_OPERATION_FAILED");
+            }
         },
         nodeCreateImageReversePrompt: async ({ nodeId }, context) => {
             const node = getImage(nodeId, context);

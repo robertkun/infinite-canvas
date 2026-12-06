@@ -73,7 +73,9 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     );
     else if (!isBatchRoot && node.metadata?.status === "error") content = (
         <div className="flex max-w-[260px] flex-col items-center gap-3 px-5 text-center">
-            <div className="text-xs leading-5 text-red-300">{node.metadata.errorDetails || "生成失败"}</div>
+            {/* 失败原因可能有几百个字（接口原文、超时秒数），节点框只有 340×191，
+                不夹住会把「重试」按钮顶出框外。夹 4 行，全文放 title，悬停信息面板里也有完整版。 */}
+            <div className="line-clamp-4 text-xs leading-5 text-red-300" title={node.metadata.errorDetails || "生成失败"}>{node.metadata.errorDetails || "生成失败"}</div>
             <button type="button" className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }} onClick={(event) => { event.stopPropagation(); onRetryBatchImage(); }} onMouseDown={(event) => event.stopPropagation()}>
                 <RefreshCw className="size-3.5" />{node.metadata.tasks?.length ? "查询原任务" : "重试"}
             </button>
@@ -222,7 +224,7 @@ function ImageSlotStatus({ image }: { image?: ImageSlot }) {
     const failed = image?.status === "error";
     return (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center" style={{ background: theme.node.fill, color: failed ? theme.node.text : theme.node.activeStroke }}>
-            {failed ? <span className="text-xs leading-5">{image.errorDetails || "生成失败"}</span> : <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />}
+            {failed ? <span className="line-clamp-4 text-xs leading-5" title={image.errorDetails || "生成失败"}>{image.errorDetails || "生成失败"}</span> : <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />}
             {!failed ? <GeneratingLabel nodeKey={`slot:${image?.id || "unknown"}`} active /> : null}
         </div>
     );

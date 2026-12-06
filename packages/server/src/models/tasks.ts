@@ -18,7 +18,12 @@ const VIDEO_POLL_INTERVAL_MS = 2500;
 export function modelErrorInfo(error: unknown): { code: ModelErrorCode; message?: string } {
     const mapped = toModelError(error);
     const { code, detail } = mapped instanceof ModelExecutionError ? mapped : new ModelExecutionError("MODEL_FAILED");
-    logger.warn("Model execution failed", { name: error instanceof Error ? error.name : "Error", code });
+    // 只记 name 与 code 的时候，超时和限流在日志里长得一模一样，查不出原因。
+    // message 是唯一能指向真实原因的字段，必须落日志。
+    const name = error instanceof Error ? error.name : "Error";
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    const stack = error instanceof Error ? (error.stack || "").split("\n").slice(0, 4).join(" | ") : "";
+    logger.warn("Model execution failed", { name, code, message: message.slice(0, 300), stack });
     return { code, message: detail };
 }
 
