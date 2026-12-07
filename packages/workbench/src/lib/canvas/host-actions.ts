@@ -23,6 +23,7 @@ export type HostActionMap = {
     nodeGenerateImageAngle: [Nodes & { params: ImageAngleParams }, CanvasSnapshot];
     nodeEditImageMask: [Nodes & { prompt: string; maskDataUrl: string; generate: boolean }, CanvasSnapshot];
     nodeCaptureVideoFrame: [Nodes & ({ position: "first" | "last" } | { position: "current"; currentTime: number }), CanvasSnapshot];
+    nodeExtractLyrics: [Nodes, CanvasSnapshot];
     nodeSplitAudio: [Nodes & ({ mode: "fixed"; seconds: number } | { mode: "points"; points: string }), CanvasSnapshot];
     nodeOpenInfo: [Nodes, void];
     canvasCopyToClipboard: [{ nodeIds: string[] }, void];
