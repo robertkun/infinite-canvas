@@ -48,6 +48,7 @@ import { useImageNodeActions } from "@workbench/pages/canvas/hooks/use-image-nod
 import { useMediaPicker } from "@workbench/pages/canvas/hooks/use-media-picker";
 import { useCanvasView } from "@workbench/pages/canvas/hooks/use-canvas-view";
 import { useVideoFrameCapture } from "@workbench/pages/canvas/hooks/use-video-frame-capture";
+import { useAudioSplit } from "@workbench/lib/canvas/audio-split-command";
 import { useNodeInfo } from "@workbench/pages/canvas/hooks/use-node-info";
 import { useCanvasClearConfirmation } from "@workbench/pages/canvas/hooks/use-canvas-clear-confirmation";
 import { useCanvasProjectExport } from "@workbench/pages/canvas/hooks/use-canvas-project-export";
@@ -387,6 +388,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     useCanvasProjectExport(session);
     useMediaPicker(session, getCanvasCenter);
     useLayoutEffect(() => getCanvasCenter ? registerCanvasCreationMenus(session, getCanvasCenter) : undefined, [session, getCanvasCenter]);
+    useAudioSplit(session);
     useVideoFrameCapture(session, (nodeId, resource) => {
         session.signal.throwIfAborted();
         const video = containerRef.current && Array.from(containerRef.current.querySelectorAll<HTMLVideoElement>("video[data-canvas-video]")).find((item) => item.dataset.canvasVideo === nodeId);
