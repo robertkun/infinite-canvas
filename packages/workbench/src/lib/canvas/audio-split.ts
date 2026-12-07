@@ -218,9 +218,15 @@ const ENV_FRAME_SEC = 0.01;
 const VOICE_LOCAL_WINDOW_SEC = 1.5;
 /** 活跃度低于本地峰值的这个比例，算「这一刻没在唱」。 */
 const VOICE_QUIET_RATIO = 0.28;
-/** 切点最多往前挪 5 秒、往后延 5 秒：宁可段落长短不齐，也别切在字中间。 */
-const SNAP_BACK_SEC = 5;
-const SNAP_FORWARD_SEC = 5;
+/**
+ * 切点最多往前挪 1.2 秒、往后延 3 秒。
+ *
+ * 试过放到前后各 5 秒：能找到更多停顿，但段落长度会忽长忽短（要 10 秒的段落
+ * 可能变 6 秒或 14 秒），听起来段落节奏就散了。1.2 / 3 是折中：小气口够得着，
+ * 段落长度基本还守得住。真要更严格对齐人声，再调这两个数。
+ */
+const SNAP_BACK_SEC = 1.2;
+const SNAP_FORWARD_SEC = 3;
 
 /** RBJ 二阶高通 / 低通，用于把人声频段抠出来。 */
 function biquad(input: Float32Array, sampleRate: number, freq: number, q: number, highpass: boolean): Float32Array {
