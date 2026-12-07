@@ -218,9 +218,9 @@ const ENV_FRAME_SEC = 0.01;
 const VOICE_LOCAL_WINDOW_SEC = 1.5;
 /** 活跃度低于本地峰值的这个比例，算「这一刻没在唱」。 */
 const VOICE_QUIET_RATIO = 0.28;
-/** 切点最多往前挪 1.2 秒；往后最多延 3 秒（用户要的是别切在字中间，不是无限延长）。 */
-const SNAP_BACK_SEC = 1.2;
-const SNAP_FORWARD_SEC = 3;
+/** 切点最多往前挪 5 秒、往后延 5 秒：宁可段落长短不齐，也别切在字中间。 */
+const SNAP_BACK_SEC = 5;
+const SNAP_FORWARD_SEC = 5;
 
 /** RBJ 二阶高通 / 低通，用于把人声频段抠出来。 */
 function biquad(input: Float32Array, sampleRate: number, freq: number, q: number, highpass: boolean): Float32Array {
