@@ -110,7 +110,9 @@ export function registerLyricsCommand(session: CanvasSession) {
                 width: TEXT_WIDTH,
                 height: TEXT_HEIGHT,
                 metadata: {
-                    texts: [{ id: textId, content: lrc }],
+                    // `status` 是 schema 必填项（'idle'|'success'|'loading'|'error'）：漏了它
+                    // 整个事务会被 zod 拒掉，而报错又只是一句「插件操作未完成」。
+                    texts: [{ id: textId, content: lrc, status: "success" as const }],
                     primaryTextId: textId,
                     fontSize: 13,
                 },
