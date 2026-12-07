@@ -36,7 +36,7 @@ function consoleOrigin(): string {
 }
 
 type TimedLine = { start: number; end: number; text: string };
-type TimedResult = { ok: boolean; lrc?: string; lines?: TimedLine[]; count?: number; message?: string; error?: string };
+type TimedResult = { ok: boolean; lrc?: string; text?: string; lines?: TimedLine[]; count?: number; message?: string; error?: string };
 
 async function requestLyrics(storageKey: string, signal: AbortSignal): Promise<TimedResult> {
     const response = await fetch(`${consoleOrigin()}/console/api/transcript/timed`, {
@@ -64,6 +64,17 @@ async function requestLyrics(storageKey: string, signal: AbortSignal): Promise<T
         });
     }
     return payload;
+}
+
+/** 只要逐句时间（给「按句子切音频」用）：同一份接口，不建节点。 */
+export async function requestTimedLines(storageKey: string, signal: AbortSignal) {
+    if (!storageKey) throw new PluginError("PLUGIN_OPERATION_FAILED", { cause: new Error("这个节点还没有可读取的音频文件") });
+    const result = await requestLyrics(storageKey, signal);
+    const lines = result.lines ?? [];
+    if (!lines.length) {
+        throw new PluginError("PLUGIN_OPERATION_FAILED", { cause: new Error("没识别出台词（这段可能只有音乐，或者环境太吵）") });
+    }
+    return lines;
 }
 
 /**
@@ -95,8 +106,9 @@ export function registerLyricsCommand(session: CanvasSession) {
             const result = await requestLyrics(resource.storageKey, signal);
             signal.throwIfAborted();
 
-            const lrc = result.lrc?.trim() || "";
-            if (!lrc) {
+            // 用户要的是能读能改的台词，不是字幕：一句一行，不带 `[00:00.20]` 时间码。
+            const content = (result.text ?? "").trim();
+            if (!content) {
                 throw new PluginError("PLUGIN_OPERATION_FAILED", {
                     cause: new Error("没识别出台词（这段可能只有音乐，或者环境太吵）"),
                 });
@@ -114,7 +126,7 @@ export function registerLyricsCommand(session: CanvasSession) {
                 metadata: {
                     // `status` 是 schema 必填项（'idle'|'success'|'loading'|'error'）：漏了它
                     // 整个事务会被 zod 拒掉，而报错又只是一句「插件操作未完成」。
-                    texts: [{ id: textId, content: lrc, status: "success" as const }],
+                    texts: [{ id: textId, content, status: "success" as const }],
                     primaryTextId: textId,
                     fontSize: 13,
                 },

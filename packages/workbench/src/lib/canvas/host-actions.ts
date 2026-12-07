@@ -24,7 +24,7 @@ export type HostActionMap = {
     nodeEditImageMask: [Nodes & { prompt: string; maskDataUrl: string; generate: boolean }, CanvasSnapshot];
     nodeCaptureVideoFrame: [Nodes & ({ position: "first" | "last" } | { position: "current"; currentTime: number }), CanvasSnapshot];
     nodeExtractLyrics: [Nodes, CanvasSnapshot];
-    nodeSplitAudio: [Nodes & ({ mode: "fixed"; seconds: number } | { mode: "points"; points: string }), CanvasSnapshot];
+    nodeSplitAudio: [Nodes & ({ mode: "fixed"; seconds: number } | { mode: "points"; points: string } | { mode: "sentences" }), CanvasSnapshot];
     nodeOpenInfo: [Nodes, void];
     canvasCopyToClipboard: [{ nodeIds: string[] }, void];
     canvasPasteFromClipboard: [{ position: Position }, CanvasSnapshot];

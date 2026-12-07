@@ -1,17 +1,20 @@
 import { createElement, useLayoutEffect } from "react";
+import { toast } from "sonner";
 import { nanoid } from "nanoid";
 import { Scissors, SplitSquareVertical } from "lucide-react";
-import type { CommandContext } from "@infinite-canvas/plugin-sdk";
+import type { CommandContext, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { menus } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
-import { PluginError } from "@infinite-canvas/shared/plugins";
+import { describePluginError, PluginError } from "@infinite-canvas/shared/plugins";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { bindHostActions, hostActions } from "@workbench/lib/canvas/host-actions";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { mediaBlobMetadata, readMediaBlob, uploadMediaFile } from "@workbench/services/file-storage";
 import type { CanvasSession } from "./canvas-session";
-import { decodeAudio, formatRangeLabel, parseTimePoints, planFixedRanges, planRangesFromPoints, sliceToWav, snapRangesToVoice, type AudioRange } from "./audio-split";
+import { decodeAudio, formatRangeLabel, parseTimePoints, planFixedRanges, planRangesFromLines, planRangesFromPoints, sliceToWav, snapRangesToVoice, type AudioRange } from "./audio-split";
+import { requestTimedLines } from "./lyrics-command";
 
 /** 切出来的片段落在原节点右侧，纵向依次排开，和「截取视频帧」保持同一套位置规则。 */
 const GAP_X = 96;
@@ -45,6 +48,17 @@ export function registerAudioSplitCommand(session: CanvasSession) {
             // 固定时长只是**目标**，实际切点会吸附到人声停顿处：10 秒一刀硬切，
             // 十次有八次落在字中间，切出来的片段开头半句、结尾半句。
             // 按时间点切是用户自己点的位置，尊重原文，不吸附。
+            if (input.mode === "sentences") {
+                // 按句子切：句子边界来自 ASR，比音量阈值可靠（见 planRangesFromLines）
+                const lines = await requestTimedLines(resource.storageKey ?? "", signal);
+                const planned = planRangesFromLines(lines, duration);
+                if (planned.length < 2) {
+                    throw new PluginError("PLUGIN_OPERATION_FAILED", {
+                        cause: new Error("这段音频里没有够明显的句子间隔，切不开。可以改用「切分」按时间切"),
+                    });
+                }
+                return await createSplitNodes(context.canvas!, node, buffer, planned, signal);
+            }
             const ranges: AudioRange[] = input.mode === "fixed"
                 ? snapRangesToVoice(buffer, planFixedRanges(duration, input.seconds), { maxLength: input.seconds })
                 : planRangesFromPoints(parseTimePoints(input.points, duration), duration);
@@ -56,43 +70,78 @@ export function registerAudioSplitCommand(session: CanvasSession) {
                 });
             }
 
-            const canvas = context.canvas!;
-            const ops: Array<Parameters<typeof commitHostTransaction>[1][number]> = [];
-            const ids: string[] = [];
-            const baseTitle = (node.title || "音频").replace(/\s+\d+:\d\d\.\d–\d+:\d\d\.\d$/, "");
-            let y = node.position.y;
-            for (const range of ranges) {
-                signal.throwIfAborted();
-                const wav = sliceToWav(buffer, range);
-                const uploaded = await uploadMediaFile(wav, "audio-split", signal);
-                const meta = await mediaBlobMetadata(wav, signal);
-                signal.throwIfAborted();
-                const id = nanoid();
-                ids.push(id);
-                const child = {
-                    id,
-                    type: CanvasNodeType.Audio,
-                    title: `${baseTitle} ${formatRangeLabel(range)}`,
-                    position: { x: node.position.x + node.width + GAP_X, y },
-                    width: node.width,
-                    height: node.height,
-                    metadata: {
-                        status: "success",
-                        storageKey: uploaded.storageKey,
-                        url: uploaded.url,
-                        mimeType: wav.type || "audio/wav",
-                        bytes: wav.size,
-                        durationMs: meta.durationMs ?? Math.round((range.end - range.start) * 1000),
-                    },
-                } as unknown as CanvasNodeData;
-                y += node.height + GAP_Y;
-                ops.push({ type: "add_node", node: child } as (typeof ops)[number]);
-                ops.push({ type: "connect_nodes", connection: { id: nanoid(), fromNodeId: node.id, toNodeId: id } } as (typeof ops)[number]);
-            }
-            commitHostTransaction(canvas, ops, { selection: { nodeIds: ids, connectionId: null } });
-            return canvas.getSnapshot();
+            return await createSplitNodes(context.canvas!, node, buffer, ranges, signal);
         },
     });
+}
+
+/**
+ * 把切好的区间做成音频节点并连线。
+ *
+ * 「按时间切」和「按句子切」共用这一份：两条路的差别只在**区间怎么算**，
+ * 落盘、上传、摆位置、连线完全一样，分开写迟早会漂。
+ */
+async function createSplitNodes(
+    canvas: NonNullable<CommandContext["canvas"]>,
+    node: ReadonlyCanvasNode,
+    buffer: AudioBuffer,
+    ranges: AudioRange[],
+    signal: AbortSignal,
+) {
+    const ops: Array<Parameters<typeof commitHostTransaction>[1][number]> = [];
+    const ids: string[] = [];
+    const baseTitle = (node.title || "音频").replace(/\s+\d+:\d\d\.\d–\d+:\d\d\.\d$/, "");
+    let y = node.position.y;
+    for (const range of ranges) {
+        signal.throwIfAborted();
+        const wav = sliceToWav(buffer, range);
+        const uploaded = await uploadMediaFile(wav, "audio-split", signal);
+        const meta = await mediaBlobMetadata(wav, signal);
+        signal.throwIfAborted();
+        const id = nanoid();
+        ids.push(id);
+        const child = {
+            id,
+            type: CanvasNodeType.Audio,
+            title: `${baseTitle} ${formatRangeLabel(range)}`,
+            position: { x: node.position.x + node.width + GAP_X, y },
+            width: node.width,
+            height: node.height,
+            metadata: {
+                status: "success",
+                storageKey: uploaded.storageKey,
+                url: uploaded.url,
+                mimeType: wav.type || "audio/wav",
+                bytes: wav.size,
+                durationMs: meta.durationMs ?? Math.round((range.end - range.start) * 1000),
+            },
+        } as unknown as CanvasNodeData;
+        y += node.height + GAP_Y;
+        ops.push({ type: "add_node", node: child } as (typeof ops)[number]);
+        ops.push({ type: "connect_nodes", connection: { id: nanoid(), fromNodeId: node.id, toNodeId: id } } as (typeof ops)[number]);
+    }
+    commitHostTransaction(canvas, ops, { selection: { nodeIds: ids, connectionId: null } });
+    return canvas.getSnapshot();
+}
+
+/**
+ * 按句子切：先识别台词拿到句子时间，再在句间断开。
+ *
+ * 这条线比按时间慢（要跑一遍 ASR，几十秒），所以必须给运行中提示；
+ * 失败要把真原因弹出来（`describePluginError` 拆 cause 链），
+ * 并且**不往外抛** —— 外层 reportFailure 会再弹一条，同一件事弹两次。
+ */
+export async function splitBySentences(nodeId: string, signal?: AbortSignal) {
+    const toastId = toast.loading("正在按句子切…识别台词要几十秒", { className: workbenchMessageOptions.info.className });
+    try {
+        const snapshot = await hostActions.nodeSplitAudio({ nodeId, mode: "sentences" }, signal);
+        const count = snapshot.selection.nodeIds.length;
+        toast.success(`已按句子切成 ${count} 段`, { id: toastId, ...workbenchMessageOptions.success });
+        return snapshot;
+    } catch (error) {
+        toast.error(describePluginError(error), { id: toastId, ...workbenchMessageOptions.error });
+        return undefined;
+    }
 }
 
 /**

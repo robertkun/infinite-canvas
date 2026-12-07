@@ -232,6 +232,53 @@ const VOICE_PAUSE_RATIO = 0.15;
  * 真正的换气停顿一般在 0.4 秒以上。0.25 秒是两者的分界。
  */
 const VOICE_MIN_PAUSE_SEC = 0.25;
+/** 一句台词：`start`/`end` 来自 ASR 的逐字时间聚合，单位秒。 */
+export type SentenceLine = { start: number; end: number; text: string };
+
+/**
+ * 按**句子**切：只在「上一句结束 ~ 下一句开始」的中点下刀。
+ *
+ * 这是比静音阈值更好的办法，因为「句子」是语义单位，而音量判不出来：
+ * 实测同一段人声里，0.17 秒的字缝和 0.2 秒的乐句换气在包络上几乎一样深，
+ * 阈值调到能抓后者的程度，就会连前者一起抓。
+ *
+ * 两条规矩：
+ * 1. **两句之间没有间隔（连着唱/连着说）就不切** —— 硬切会把一句话劈成两半；
+ * 2. 切完太短的段落（< `minLength`）并进前一段，避免一行一个字变成一个节点。
+ */
+export function planRangesFromLines(lines: SentenceLine[], duration: number, opts: { minLength?: number } = {}): AudioRange[] {
+    const minLength = opts.minLength ?? 2;
+    const sorted = lines
+        .filter((line) => Number.isFinite(line.start) && Number.isFinite(line.end) && line.end > line.start)
+        .sort((a, b) => a.start - b.start);
+    if (sorted.length < 2 || !Number.isFinite(duration) || duration <= MIN_RANGE) return [];
+    const cuts: number[] = [];
+    for (let i = 0; i < sorted.length - 1; i += 1) {
+        const gap = sorted[i + 1].start - sorted[i].end;
+        if (gap <= 0) continue;
+        cuts.push(Math.min(duration - MIN_RANGE, Math.max(MIN_RANGE, (sorted[i].end + sorted[i + 1].start) / 2)));
+    }
+    if (cuts.length === 0) return [];
+    const ranges: AudioRange[] = [];
+    let start = 0;
+    for (const cut of [...cuts, duration]) {
+        if (cut - start > MIN_RANGE) {
+            ranges.push({ start, end: cut });
+            start = cut;
+        }
+    }
+    // 太短的段落并进前一段（第一段太短就并进后一段）
+    const merged: AudioRange[] = [];
+    for (const range of ranges) {
+        const previous = merged[merged.length - 1];
+        const tooShort = range.end - range.start < minLength;
+        const previousShort = previous ? previous.end - previous.start < minLength : false;
+        if (previous && (tooShort || previousShort)) merged[merged.length - 1] = { start: previous.start, end: range.end };
+        else merged.push({ ...range });
+    }
+    return merged;
+}
+
 /**
  * 切点**只往前挪**，最多 3 秒。
  *

@@ -1,11 +1,11 @@
-import { Captions, Download, FolderPlus, Info, Music2, RefreshCw, Scissors, Trash2, Video } from "lucide-react";
+import { Captions, Download, FolderPlus, Info, ListTree, Music2, RefreshCw, Scissors, Trash2, Video } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, isWebVideoTaskOwner } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { hostActions, runNodeCommand } from "@workbench/lib/canvas/host-actions";
 import { hasNodeMedia } from "@workbench/lib/media-source";
-import { askAndSplitAudio } from "@workbench/lib/canvas/audio-split-command";
+import { askAndSplitAudio, splitBySentences } from "@workbench/lib/canvas/audio-split-command";
 import { extractLyrics } from "@workbench/lib/canvas/lyrics-command";
 import { models } from "@workbench/services/api/models/runtime";
 
@@ -28,6 +28,8 @@ export function registerBuiltinMediaTools() {
             ? { title: kind === CanvasNodeType.Audio ? "下载音频" : "下载视频", label: "下载", icon: <Download className="size-4" />, run: () => hostActions.nodeDownloadResource({ nodeId: ctx.node.id }) } : null]);
         if (kind === CanvasNodeType.Audio) tools.push(["split-audio", (ctx) => hasNodeMedia(ctx.node)
             ? { title: "按时间切分音频（写每段秒数如 5，会切在人声停顿处；或写切点如 0:03, 0:07）", label: "切分", icon: <Scissors className="size-4" />, run: () => askAndSplitAudio(ctx.node.id) } : null]);
+        tools.push(["split-sentences", (ctx) => hasNodeMedia(ctx.node) && kind === CanvasNodeType.Audio
+            ? { title: "按句子切分（先识别台词，在句子之间断开）", label: "按句切", icon: <ListTree className="size-4" />, run: () => splitBySentences(ctx.node.id) } : null]);
         tools.push(["extract-lyrics", (ctx) => hasNodeMedia(ctx.node)
             ? { title: "提取台词（按句带时间，歌词格式）", label: "台词", icon: <Captions className="size-4" />, run: () => extractLyrics(ctx.node.id) } : null]);
         const name = kind === CanvasNodeType.Audio ? "音频" : "视频";
