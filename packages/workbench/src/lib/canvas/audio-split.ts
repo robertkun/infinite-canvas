@@ -233,13 +233,14 @@ const VOICE_PAUSE_RATIO = 0.15;
  */
 const VOICE_MIN_PAUSE_SEC = 0.25;
 /**
- * 切点最多往前挪 1.2 秒、往后延 3 秒。
+ * 切点最多往前 3 秒、往后 3 秒。
  *
- * 试过放到前后各 5 秒：能找到更多停顿，但段落长度会忽长忽短（要 10 秒的段落
- * 可能变 6 秒或 14 秒），听起来段落节奏就散了。1.2 / 3 是折中：小气口够得着，
- * 段落长度基本还守得住。真要更严格对齐人声，再调这两个数。
+ * 往前给到 3 秒是因为实测：一段 10 秒的目标切点，唯一的真停顿常常在 9 秒多一点
+ * 的位置（乐句换气），1.2 秒够不着，就只能退回「最安静的一帧」——那往往是字缝，
+ * 听起来就是切在字中间。3 秒刚好够抓住它，段落长度也不会太离谱。
+ * 试过前后各 5 秒：停顿抓得更多，但段落忽长忽短，节奏就散了。
  */
-const SNAP_BACK_SEC = 1.2;
+const SNAP_BACK_SEC = 3;
 const SNAP_FORWARD_SEC = 3;
 
 /** RBJ 二阶高通 / 低通，用于把人声频段抠出来。 */
@@ -409,6 +410,16 @@ export function snapRangesToVoice(buffer: AudioBuffer, ranges: AudioRange[], opt
         const point = vocalPausePoint(buffer, target, back, forward);
         out[i] = { start: out[i].start, end: point };
         out[i + 1] = { start: point, end: out[i + 1].end };
+    }
+    // 吸附会把边界挪走，`planFixedRanges` 那次「尾巴太短就并进前一段」已经不算数了：
+    // 每 8 秒切一段时，最后那个边界能一路挪到 17.36，留下 0.16 秒的碎片。
+    // 这里再收一次尾，同一个判据。
+    while (out.length > 1) {
+        const last = out[out.length - 1];
+        const previous = out[out.length - 2];
+        if (last.end - last.start >= Math.min(previous.end - previous.start, 1)) break;
+        out.pop();
+        out[out.length - 1] = { start: previous.start, end: last.end };
     }
     return out;
 }
