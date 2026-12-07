@@ -17,6 +17,7 @@
  * （分镜首帧 / 分镜板 / 单节点重出）用的 —— 两条路都得有，否则首帧永远是冷的。
  *
  * 关闭方式：localStorage 写 `infinite-canvas.filmGrade = "off"`，或 `window.__filmGradeOff = true`。
+ * 注意：当前 `CANVAS_GRADE_READY = false`，默认就是不调的（见 filmGradeEnabled 上方说明）。
  */
 
 /** 移植版本号：改了算子或反推规则就 +1，方便确认浏览器加载的是哪一版。 */
@@ -51,7 +52,25 @@ const MAX_GRADE_SIDE = 4096;
 
 const STORAGE_KEY = "infinite-canvas.filmGrade";
 
+/**
+ * 画布侧调色**暂时停用**。
+ *
+ * 原因：调色的靶子必须按「这一位导演自己的原片」实测，而画布是纯前端，
+ * 拿不到那位导演的原片统计。此前这里用的是 `FILM_TARGET` —— 那是照着
+ * **另一部暖调写真**（72 帧）写死的：冷调仙侠片的原片是 暖度 9.3 / 饱和 21% /
+ * 近黑 2.2%，却被推向 暖度 60~85 / 饱和 69~75% / 近黑 12~21%，五项里四项反着来。
+ * 拿原片自己的一帧过一遍都会变成 暖度 72、饱和 69%。
+ *
+ * 控制台那条出图链路已经按导演修好了（scripts/tc_grade.py 的 target_for_frames +
+ * scripts/tc_manju_assets.py 的 _director_grade_target）。等画布也能拿到
+ * 「这位导演的靶子」（随项目带进来），把这里打开即可，届时 `FILM_TARGET`
+ * 只能当成字段结构参考，**绝不能**再当默认值。
+ */
+const CANVAS_GRADE_READY = false;
+
 export function filmGradeEnabled(): boolean {
+    // 靶子还带不进来之前，一律不调色：宁可不出效果，也不能把颜色染成别的片子。
+    if (!CANVAS_GRADE_READY) return false;
     if (typeof window === "undefined") return false;
     if ((window as unknown as { __filmGradeOff?: boolean }).__filmGradeOff) return false;
     try {
