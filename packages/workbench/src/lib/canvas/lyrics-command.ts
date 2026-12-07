@@ -1,8 +1,10 @@
 import { useLayoutEffect } from "react";
 import { nanoid } from "nanoid";
+import { toast } from "sonner";
 import type { CommandContext } from "@infinite-canvas/plugin-sdk";
 import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
-import { PluginError } from "@infinite-canvas/shared/plugins";
+import { describePluginError, PluginError } from "@infinite-canvas/shared/plugins";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { bindHostActions, hostActions } from "@workbench/lib/canvas/host-actions";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
@@ -135,14 +137,21 @@ export function registerLyricsCommand(session: CanvasSession) {
  * —— 用户点了按钮什么也没发生，也看不到原因。第一次就是这么错的。
  */
 export async function extractLyrics(nodeId: string, signal?: AbortSignal) {
+    // 识别本身要几十秒（本地抽音轨 → 分片上传 → 逐片识别），不给提示用户会以为没点上，
+    // 然后连点几次去花几份钱。这是和「批量出图」一致的长任务提示写法。
+    const toastId = toast.loading("正在提取台词…提取完会生成一个文本节点", { className: workbenchMessageOptions.info.className });
     try {
-        return await hostActions.nodeExtractLyrics({ nodeId }, signal);
+        const snapshot = await hostActions.nodeExtractLyrics({ nodeId }, signal);
+        const created = snapshot.nodes.find((item) => item.id === snapshot.selection.nodeIds[0]);
+        const content = created?.metadata?.texts?.[0]?.content || created?.metadata?.content || "";
+        const lines = String(content).split("\n").filter((line) => line.trim()).length;
+        toast.success(lines ? `台词已生成：${lines} 行，每行都带时间` : "台词已生成", { id: toastId, ...workbenchMessageOptions.success });
+        return snapshot;
     } catch (error) {
-        // `PLUGIN_OPERATION_FAILED` 的对外文案是一句固定的「插件操作未完成」，
-        // 真正的原因在 cause 里。这里把 cause 抬成主文案，否则用户只能拿到废话。
-        const cause = (error as { cause?: unknown })?.cause;
-        if (cause instanceof Error && cause.message) throw new Error(cause.message);
-        throw error;
+        // 这里把 loading 直接改成错误、并且**不再往外抛**：外层 `reportFailure`
+        // 扔一次会再弹一条，同一件事弹两次。文案取 cause 链最内层，不是「插件操作未完成」。
+        toast.error(describePluginError(error), { id: toastId, ...workbenchMessageOptions.error });
+        return undefined;
     }
 }
 

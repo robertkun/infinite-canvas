@@ -198,3 +198,158 @@ export async function decodeAudio(blob: Blob): Promise<AudioBuffer> {
     const context = new Ctor(1, 1, 44100);
     return await context.decodeAudioData(bytes);
 }
+
+/**
+ * 切点吸附：不要硬切在人声中间。
+ *
+ * 难点是**要有背景音乐**。按「音量低」判静音是错的方向：BGM 会把绝对静音填满，
+ * 整段都没「静」过，于是每刀都还在唱。这里换成人声频段的**相对包络**：
+ *
+ * 1. 300~3400Hz 带通 —— 人声基频与共振峰都在这段，贝斯/鼓/高频镲基本被滤掉；
+ * 2. 10ms 一帧算 RMS 得包络；
+ * 3. 除以本地 1.5 秒窗内的**峰值**，得到 0~1 的「人声活跃度」——
+ *    这是关键：不看绝对音量，只看「相对刚才唱得多响」。BGM 抬高的是分母
+ *    也抬高了分子，比值不变；人声一停，分子掉下来，谷就出来了；
+ * 4. 在搜索窗里找活跃度最低的那段停顿，切在它的中点。
+ */
+const VOICE_LOW_HZ = 300;
+const VOICE_HIGH_HZ = 3400;
+const ENV_FRAME_SEC = 0.01;
+const VOICE_LOCAL_WINDOW_SEC = 1.5;
+/** 活跃度低于本地峰值的这个比例，算「这一刻没在唱」。 */
+const VOICE_QUIET_RATIO = 0.28;
+/** 切点最多往前挪 1.2 秒；往后最多延 3 秒（用户要的是别切在字中间，不是无限延长）。 */
+const SNAP_BACK_SEC = 1.2;
+const SNAP_FORWARD_SEC = 3;
+
+/** RBJ 二阶高通 / 低通，用于把人声频段抠出来。 */
+function biquad(input: Float32Array, sampleRate: number, freq: number, q: number, highpass: boolean): Float32Array {
+    const w0 = (2 * Math.PI * freq) / sampleRate;
+    const cos = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * q);
+    const a0 = 1 + alpha;
+    const b0 = highpass ? (1 + cos) / 2 : (1 - cos) / 2;
+    const b1 = highpass ? -(1 + cos) : 1 - cos;
+    const b2 = b0;
+    const a1 = -2 * cos;
+    const a2 = 1 - alpha;
+    const out = new Float32Array(input.length);
+    let x1 = 0;
+    let x2 = 0;
+    let y1 = 0;
+    let y2 = 0;
+    for (let i = 0; i < input.length; i += 1) {
+        const x0 = input[i];
+        const y0 = (b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+        out[i] = y0;
+        x2 = x1;
+        x1 = x0;
+        y2 = y1;
+        y1 = y0;
+    }
+    return out;
+}
+
+/** 取单声道样本（多声道取平均，避免只取左声道漏掉人声）。 */
+function monoAt(buffer: AudioBuffer, from: number, to: number): Float32Array {
+    const start = Math.max(0, Math.floor(from * buffer.sampleRate));
+    const end = Math.min(buffer.length, Math.ceil(to * buffer.sampleRate));
+    const size = Math.max(0, end - start);
+    const out = new Float32Array(size);
+    for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+        const data = buffer.getChannelData(channel);
+        for (let i = 0; i < size; i += 1) out[i] += data[start + i] ?? 0;
+    }
+    if (buffer.numberOfChannels > 1) {
+        for (let i = 0; i < size; i += 1) out[i] /= buffer.numberOfChannels;
+    }
+    return out;
+}
+
+/** 人声活跃度曲线：0~1，除以本地峰值；`frameSec` 是每格的秒数。 */
+export type VoiceActivity = { from: number; frameSec: number; activity: Float32Array };
+
+export function voiceActivityProfile(buffer: AudioBuffer, from: number, to: number): VoiceActivity {
+    const raw = monoAt(buffer, from, to);
+    const frameSec = ENV_FRAME_SEC;
+    const empty = { from, frameSec, activity: new Float32Array(0) };
+    if (raw.length < 32) return empty;
+    const voice = biquad(biquad(raw, buffer.sampleRate, VOICE_LOW_HZ, 0.707, true), buffer.sampleRate, VOICE_HIGH_HZ, 0.707, false);
+    const frame = Math.max(1, Math.round(frameSec * buffer.sampleRate));
+    const frames = Math.floor(voice.length / frame);
+    if (frames < 3) return empty;
+    const env = new Float32Array(frames);
+    for (let f = 0; f < frames; f += 1) {
+        let sum = 0;
+        for (let i = 0; i < frame; i += 1) {
+            const v = voice[f * frame + i];
+            sum += v * v;
+        }
+        env[f] = Math.sqrt(sum / frame);
+    }
+    const half = Math.max(1, Math.round(VOICE_LOCAL_WINDOW_SEC / frameSec / 2));
+    const activity = new Float32Array(frames);
+    for (let f = 0; f < frames; f += 1) {
+        let peak = 0;
+        for (let k = Math.max(0, f - half); k <= Math.min(frames - 1, f + half); k += 1) {
+            if (env[k] > peak) peak = env[k];
+        }
+        activity[f] = peak > 1e-6 ? env[f] / peak : 0;
+    }
+    return { from, frameSec, activity };
+}
+
+/**
+ * 在 `[target-back, target+forward]` 里找人声停顿点，返回秒数。
+ *
+ * 不是「低于某个阈值就算停顿」——实测有混响尾巴和 BGM 时谷不够深，那样会
+ * 一个停顿都找不到，然后退回随便切。改成两件事一起打分：
+ *
+ *     score = 活跃度 + 离目标多远（每秒折 0.12）
+ *
+ * 于是「安静的、且离目标不太远」的那一帧胜出：真停顿永远比字中间安静得多，
+ * 折进去那点距离罚分不会把它挤掉；而没有停顿的时候，自然落在最轻的地方。
+ */
+export function vocalPausePoint(buffer: AudioBuffer, target: number, back = SNAP_BACK_SEC, forward = SNAP_FORWARD_SEC): number {
+    const from = Math.max(0, target - back);
+    const to = Math.min(buffer.duration, target + forward);
+    if (to - from < ENV_FRAME_SEC * 2) return target;
+    const { frameSec, activity } = voiceActivityProfile(buffer, from, to);
+    if (activity.length === 0) return target;
+    // 每秒钟的距离折算成多少活跃度罚分
+    const distancePenalty = 0.12;
+    let best = 0;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let f = 0; f < activity.length; f += 1) {
+        const time = from + f * frameSec;
+        const score = activity[f] + distancePenalty * Math.abs(time - target);
+        if (score < bestScore) {
+            bestScore = score;
+            best = f;
+        }
+    }
+    const point = from + best * frameSec;
+    return Math.min(to, Math.max(from, point));
+}
+
+/**
+ * 按固定时长切出来的硬边界，逐个人声停顿处。
+ *
+ * 只动**内部边界**：开头永远是 0，结尾永远是整段末尾 —— 不然会漏掉或多出一点声音。
+ * 每个边界最多往前 1.2 秒、往后 3 秒，且保证两侧都还有 `minLength` 的余量，
+ * 免得吸附后把某一段吸成 0.1 秒的碎片。
+ */
+export function snapRangesToVoice(buffer: AudioBuffer, ranges: AudioRange[], opts: { minLength?: number } = {}): AudioRange[] {
+    const minLength = opts.minLength ?? MIN_RANGE;
+    const out = ranges.map((range) => ({ ...range }));
+    for (let i = 0; i < out.length - 1; i += 1) {
+        const target = out[i].end;
+        const back = Math.max(0, Math.min(SNAP_BACK_SEC, target - out[i].start - minLength));
+        const forward = Math.max(0, Math.min(SNAP_FORWARD_SEC, out[i + 1].end - target - minLength));
+        if (back + forward < ENV_FRAME_SEC) continue;
+        const point = vocalPausePoint(buffer, target, back, forward);
+        out[i] = { start: out[i].start, end: point };
+        out[i + 1] = { start: point, end: out[i + 1].end };
+    }
+    return out;
+}
