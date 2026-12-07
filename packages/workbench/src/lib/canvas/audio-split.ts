@@ -233,15 +233,16 @@ const VOICE_PAUSE_RATIO = 0.15;
  */
 const VOICE_MIN_PAUSE_SEC = 0.25;
 /**
- * 切点最多往前 3 秒、往后 3 秒。
+ * 切点**只往前挪**，最多 3 秒。
  *
- * 往前给到 3 秒是因为实测：一段 10 秒的目标切点，唯一的真停顿常常在 9 秒多一点
- * 的位置（乐句换气），1.2 秒够不着，就只能退回「最安静的一帧」——那往往是字缝，
- * 听起来就是切在字中间。3 秒刚好够抓住它，段落长度也不会太离谱。
- * 试过前后各 5 秒：停顿抓得更多，但段落忽长忽短，节奏就散了。
+ * 不往后延是有意的：往后延会让这一段超过用户要的秒数（要 10 秒变 12 秒）；
+ * 往前挪只会让它变短 —— 「宁可短一点，绝不超」。所以每段都保证 ≤ 目标秒数。
+ *
+ * 3 秒是先测出来的：10 秒的目标切点，唯一的真停顿常在 9 秒多（乐句换气），
+ * 1.2 秒够不着就只能退回字缝，听起来正是「切在字中间」。
  */
 const SNAP_BACK_SEC = 3;
-const SNAP_FORWARD_SEC = 3;
+const SNAP_FORWARD_SEC = 0;
 
 /** RBJ 二阶高通 / 低通，用于把人声频段抠出来。 */
 function biquad(input: Float32Array, sampleRate: number, freq: number, q: number, highpass: boolean): Float32Array {
@@ -395,29 +396,40 @@ export function vocalPausePoint(buffer: AudioBuffer, target: number, back = SNAP
 /**
  * 按固定时长切出来的硬边界，逐个人声停顿处。
  *
- * 只动**内部边界**：开头永远是 0，结尾永远是整段末尾 —— 不然会漏掉或多出一点声音。
- * 每个边界最多往前 1.2 秒、往后 3 秒，且保证两侧都还有 `minLength` 的余量，
- * 免得吸附后把某一段吸成 0.1 秒的碎片。
+ * 三条硬规矩：
+ * 1. 只动**内部边界**：开头永远是 0，结尾永远是整段末尾，不会漏或多出声音；
+ * 2. **只往前挪**，所以每段只会比目标短，不会超（`maxLength` 还会兜一层）；
+ * 3. 两侧都留 `minLength` 余量，免得吸出 0.1 秒的碎片。
+ *
+ * 处理顺序是**从后往前**：往前挪会让「后一段」变长，必须先知道后一段的终点，
+ * 才能算出这个边界最远能挪到哪（`nextEnd - maxLength` 就是下限）。
+ * 正着处理的话，后一段会被前一次的挪动顶成超出目标长度。
  */
-export function snapRangesToVoice(buffer: AudioBuffer, ranges: AudioRange[], opts: { minLength?: number } = {}): AudioRange[] {
+export function snapRangesToVoice(buffer: AudioBuffer, ranges: AudioRange[], opts: { minLength?: number; maxLength?: number } = {}): AudioRange[] {
     const minLength = opts.minLength ?? MIN_RANGE;
+    const maxLength = opts.maxLength;
     const out = ranges.map((range) => ({ ...range }));
-    for (let i = 0; i < out.length - 1; i += 1) {
+    for (let i = out.length - 2; i >= 0; i -= 1) {
+        const start = out[i].start;
         const target = out[i].end;
-        const back = Math.max(0, Math.min(SNAP_BACK_SEC, target - out[i].start - minLength));
-        const forward = Math.max(0, Math.min(SNAP_FORWARD_SEC, out[i + 1].end - target - minLength));
-        if (back + forward < ENV_FRAME_SEC) continue;
-        const point = vocalPausePoint(buffer, target, back, forward);
-        out[i] = { start: out[i].start, end: point };
-        out[i + 1] = { start: point, end: out[i + 1].end };
+        const nextEnd = out[i + 1].end;
+        let lower = start + minLength;
+        if (maxLength) lower = Math.max(lower, nextEnd - maxLength);
+        const back = Math.min(SNAP_BACK_SEC, Math.max(0, target - lower));
+        if (back < ENV_FRAME_SEC) continue;
+        const point = vocalPausePoint(buffer, target, back, SNAP_FORWARD_SEC);
+        if (point >= target || point < lower) continue;
+        out[i] = { start, end: point };
+        out[i + 1] = { start: point, end: nextEnd };
     }
-    // 吸附会把边界挪走，`planFixedRanges` 那次「尾巴太短就并进前一段」已经不算数了：
-    // 每 8 秒切一段时，最后那个边界能一路挪到 17.36，留下 0.16 秒的碎片。
-    // 这里再收一次尾，同一个判据。
+    // 吸附把边界挪走后，`planFixedRanges` 里那次「尾巴太短就并进前一段」已经不算数，
+    // 这里再收一次；但并完会超过目标长度就宁可留着小尾巴 ——
+    // 「不超过」是硬约束，「不太碎」是软约束。
     while (out.length > 1) {
         const last = out[out.length - 1];
         const previous = out[out.length - 2];
         if (last.end - last.start >= Math.min(previous.end - previous.start, 1)) break;
+        if (maxLength && last.end - previous.start > maxLength) break;
         out.pop();
         out[out.length - 1] = { start: previous.start, end: last.end };
     }

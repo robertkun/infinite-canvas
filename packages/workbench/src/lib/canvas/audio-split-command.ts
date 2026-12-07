@@ -46,7 +46,7 @@ export function registerAudioSplitCommand(session: CanvasSession) {
             // 十次有八次落在字中间，切出来的片段开头半句、结尾半句。
             // 按时间点切是用户自己点的位置，尊重原文，不吸附。
             const ranges: AudioRange[] = input.mode === "fixed"
-                ? snapRangesToVoice(buffer, planFixedRanges(duration, input.seconds))
+                ? snapRangesToVoice(buffer, planFixedRanges(duration, input.seconds), { maxLength: input.seconds })
                 : planRangesFromPoints(parseTimePoints(input.points, duration), duration);
             // 切不出两段就不是「切分」：说清楚，别默默建一个和原节点一样的副本
             if (ranges.length < 2) {
