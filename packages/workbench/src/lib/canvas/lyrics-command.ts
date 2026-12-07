@@ -132,8 +132,16 @@ export function registerLyricsCommand(session: CanvasSession) {
  * `Promise.resolve(...).catch(reportFailure)`，这里吞掉就等于失败时一声不吭
  * —— 用户点了按钮什么也没发生，也看不到原因。第一次就是这么错的。
  */
-export function extractLyrics(nodeId: string, signal?: AbortSignal) {
-    return hostActions.nodeExtractLyrics({ nodeId }, signal);
+export async function extractLyrics(nodeId: string, signal?: AbortSignal) {
+    try {
+        return await hostActions.nodeExtractLyrics({ nodeId }, signal);
+    } catch (error) {
+        // `PLUGIN_OPERATION_FAILED` 的对外文案是一句固定的「插件操作未完成」，
+        // 真正的原因在 cause 里。这里把 cause 抬成主文案，否则用户只能拿到废话。
+        const cause = (error as { cause?: unknown })?.cause;
+        if (cause instanceof Error && cause.message) throw new Error(cause.message);
+        throw error;
+    }
 }
 
 /** 组件里用：注册命令，卸载时撤掉（与 useAudioSplit 同构）。 */
