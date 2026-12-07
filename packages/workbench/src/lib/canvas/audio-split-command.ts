@@ -11,7 +11,7 @@ import { readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { mediaBlobMetadata, readMediaBlob, uploadMediaFile } from "@workbench/services/file-storage";
 import type { CanvasSession } from "./canvas-session";
-import { decodeAudio, formatRangeLabel, parseTimePoints, planEqualRanges, planRangesFromPoints, sliceToWav, type AudioRange } from "./audio-split";
+import { decodeAudio, formatRangeLabel, parseTimePoints, planFixedRanges, planRangesFromPoints, sliceToWav, type AudioRange } from "./audio-split";
 
 /** 切出来的片段落在原节点右侧，纵向依次排开，和「截取视频帧」保持同一套位置规则。 */
 const GAP_X = 96;
@@ -42,11 +42,16 @@ export function registerAudioSplitCommand(session: CanvasSession) {
             signal.throwIfAborted();
 
             const duration = buffer.duration;
-            const ranges: AudioRange[] = input.mode === "equal"
-                ? planEqualRanges(duration, input.parts)
+            const ranges: AudioRange[] = input.mode === "fixed"
+                ? planFixedRanges(duration, input.seconds)
                 : planRangesFromPoints(parseTimePoints(input.points, duration), duration);
             // 切不出两段就不是「切分」：说清楚，别默默建一个和原节点一样的副本
-            if (ranges.length < 2) throw new PluginError("PLUGIN_OPERATION_FAILED", { cause: new Error("切不出两段以上，检查段数或切点") });
+            if (ranges.length < 2) {
+                // 说清为什么切不出来：多半是「每段时长」比整段音频还长
+                throw new PluginError("PLUGIN_OPERATION_FAILED", {
+                    cause: new Error(`切不出两段以上：这段音频只有 ${duration.toFixed(1)} 秒，把每段时长改小一点`),
+                });
+            }
 
             const canvas = context.canvas!;
             const ops: Array<Parameters<typeof commitHostTransaction>[1][number]> = [];
@@ -90,19 +95,19 @@ export function registerAudioSplitCommand(session: CanvasSession) {
 /**
  * 问一句就切 —— 工具栏按钮和右键菜单共用。
  *
- * 一个输入框吃两种意图：写 `3` 就是等分 3 段；写 `0:03, 0:07` 就是按切点切。
- * 判据是「有没有冒号或逗号」：段数不可能带这两种字符，所以不会歧义。
+ * 一个输入框吃两种意图：写 `5` 就是每段 5 秒；写 `0:03, 0:07` 就是按切点切。
+ * 判据是「有没有冒号或逗号」：时长不可能带这两种字符，所以不会歧义。
  * 这样工具栏只要一颗按钮，不必先让用户选「你要哪种切法」。
  */
 export function askAndSplitAudio(nodeId: string, signal?: AbortSignal) {
-    const raw = window.prompt("切成几段？也可直接写切点（如 0:03, 0:07）", "2");
+    const raw = window.prompt("每段多少秒？也可直接写切点（如 0:03, 0:07）", "5");
     if (!raw || !raw.trim()) return;
     const text = raw.trim();
     const input = /[:,，、]/.test(text)
         ? { nodeId, mode: "points" as const, points: text }
-        : { nodeId, mode: "equal" as const, parts: Number(text) };
-    if (input.mode === "equal" && (!Number.isFinite(input.parts) || input.parts < 2)) {
-        window.alert("段数要是不小于 2 的整数，或者直接写切点");
+        : { nodeId, mode: "fixed" as const, seconds: Number(text) };
+    if (input.mode === "fixed" && (!Number.isFinite(input.seconds) || input.seconds <= 0)) {
+        window.alert("每段秒数要是正数，或者直接写切点");
         return;
     }
     void hostActions.nodeSplitAudio(input, signal);
@@ -131,17 +136,17 @@ export function registerAudioSplitMenu(session: CanvasSession) {
                     {
                         id: "builtin:audio-split:equal",
                         type: "action" as const,
-                        title: "等分切分音频…",
+                        title: "按固定时长切分音频…",
                         icon: createElement(SplitSquareVertical),
                         run: () => {
-                            const raw = window.prompt("切成几段？", "2");
+                            const raw = window.prompt("每段多少秒？", "5");
                             if (!raw) return;
-                            const parts = Number(raw.trim());
-                            if (!Number.isFinite(parts) || parts < 2) {
-                                window.alert("段数要是不小于 2 的整数");
+                            const seconds = Number(raw.trim());
+                            if (!Number.isFinite(seconds) || seconds <= 0) {
+                                window.alert("每段秒数要是正数");
                                 return;
                             }
-                            void hostActions.nodeSplitAudio({ nodeId: target.nodeId, mode: "equal", parts }, resource.signal);
+                            void hostActions.nodeSplitAudio({ nodeId: target.nodeId, mode: "fixed", seconds }, resource.signal);
                         },
                     },
                     {

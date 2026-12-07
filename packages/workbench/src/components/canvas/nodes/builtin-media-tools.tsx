@@ -26,7 +26,7 @@ export function registerBuiltinMediaTools() {
         tools.push(["download", (ctx) => hasNodeMedia(ctx.node)
             ? { title: kind === CanvasNodeType.Audio ? "下载音频" : "下载视频", label: "下载", icon: <Download className="size-4" />, run: () => hostActions.nodeDownloadResource({ nodeId: ctx.node.id }) } : null]);
         if (kind === CanvasNodeType.Audio) tools.push(["split-audio", (ctx) => hasNodeMedia(ctx.node)
-            ? { title: "按时间切分音频（写段数如 3，或写切点如 0:03, 0:07）", label: "切分", icon: <Scissors className="size-4" />, run: () => askAndSplitAudio(ctx.node.id) } : null]);
+            ? { title: "按时间切分音频（写每段秒数如 5，或写切点如 0:03, 0:07）", label: "切分", icon: <Scissors className="size-4" />, run: () => askAndSplitAudio(ctx.node.id) } : null]);
         const name = kind === CanvasNodeType.Audio ? "音频" : "视频";
         tools.push(["replace", (ctx) => ({ title: `${hasNodeMedia(ctx.node) ? "替换" : "上传"}${name}`, label: `${hasNodeMedia(ctx.node) ? "替换" : "上传"}${name}`, icon: kind === CanvasNodeType.Audio ? <Music2 className="size-4" /> : <Video className="size-4" />, run: () => hostActions.canvasOpenMediaPicker({ nodeId: ctx.node.id }) })]);
         return tools.map(([id, resolve]) => builtinPlugin.extensions.contribute(nodeTools, {

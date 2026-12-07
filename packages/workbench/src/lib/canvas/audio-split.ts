@@ -20,8 +20,6 @@ export type AudioRange = { start: number; end: number };
 export const AUDIO_SPLIT_MODE = ["equal", "points"] as const;
 export type AudioSplitMode = (typeof AUDIO_SPLIT_MODE)[number];
 
-/** 等分时允许的最大段数：再多人也没法用，只会把画布铺满。 */
-export const MAX_AUDIO_PARTS = 60;
 /** 少于一毫秒的碎片没意义，直接丢掉（避免切出空节点）。 */
 const MIN_RANGE = 0.001;
 
@@ -71,17 +69,30 @@ function parseOneTime(token: string): number | null {
     return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-/** 等分成 parts 段；段数会被夹到 [1, MAX_AUDIO_PARTS]。 */
-export function planEqualRanges(duration: number, parts: number): AudioRange[] {
+/**
+ * 每段固定 `seconds` 秒；最后一段是余数（17.5 秒按 5 秒切 = 5/5/5/2.5）。
+ *
+ * 段长而不是段数：剪音频的人想的是「每 5 秒一段」，不是「切成 4 段」——
+ * 后者每段的长度还得自己算，改一下总长又要重算。
+ */
+export function planFixedRanges(duration: number, seconds: number): AudioRange[] {
     if (!Number.isFinite(duration) || duration <= 0) return [];
-    const count = Math.min(Math.max(Math.floor(parts) || 1, 1), MAX_AUDIO_PARTS);
-    const step = duration / count;
+    if (!Number.isFinite(seconds) || seconds <= MIN_RANGE) return [];
+    const size = Math.min(seconds, duration);
     const ranges: AudioRange[] = [];
-    for (let index = 0; index < count; index += 1) {
-        const start = index * step;
-        // 末段用 duration 收口，避免浮点误差留下几毫秒尾巴
-        const end = index === count - 1 ? duration : (index + 1) * step;
+    let start = 0;
+    while (start < duration - MIN_RANGE) {
+        const end = Math.min(start + size, duration);
         if (end - start > MIN_RANGE) ranges.push({ start, end });
+        start = end;
+    }
+    // 尾巴太短就并进前一段：10.05 秒按 5 秒切会剩 0.05 秒 —— 那种碎片
+    // 没有意义，只会凭空多一个空节点。阈值取段长的 20% 与 1 秒的较小值。
+    const last = ranges[ranges.length - 1];
+    if (ranges.length > 1 && last.end - last.start < Math.min(size * 0.2, 1)) {
+        ranges.pop();
+        const prev = ranges[ranges.length - 1];
+        ranges[ranges.length - 1] = { start: prev.start, end: duration };
     }
     return ranges;
 }
