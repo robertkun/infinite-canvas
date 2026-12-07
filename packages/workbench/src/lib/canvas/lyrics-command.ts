@@ -125,9 +125,15 @@ export function registerLyricsCommand(session: CanvasSession) {
     });
 }
 
-/** 工具栏按钮和右键菜单共用：问都不问，直接提取（没有需要用户决定的参数）。 */
+/**
+ * 工具栏按钮和右键菜单共用：问都不问，直接提取（没有需要用户决定的参数）。
+ *
+ * **必须把 Promise 交回去**，不能 `void` 掉：工具栏把 run 的返回值交给
+ * `Promise.resolve(...).catch(reportFailure)`，这里吞掉就等于失败时一声不吭
+ * —— 用户点了按钮什么也没发生，也看不到原因。第一次就是这么错的。
+ */
 export function extractLyrics(nodeId: string, signal?: AbortSignal) {
-    void hostActions.nodeExtractLyrics({ nodeId }, signal);
+    return hostActions.nodeExtractLyrics({ nodeId }, signal);
 }
 
 /** 组件里用：注册命令，卸载时撤掉（与 useAudioSplit 同构）。 */
