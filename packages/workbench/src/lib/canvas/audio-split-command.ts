@@ -88,6 +88,27 @@ export function registerAudioSplitCommand(session: CanvasSession) {
 }
 
 /**
+ * 问一句就切 —— 工具栏按钮和右键菜单共用。
+ *
+ * 一个输入框吃两种意图：写 `3` 就是等分 3 段；写 `0:03, 0:07` 就是按切点切。
+ * 判据是「有没有冒号或逗号」：段数不可能带这两种字符，所以不会歧义。
+ * 这样工具栏只要一颗按钮，不必先让用户选「你要哪种切法」。
+ */
+export function askAndSplitAudio(nodeId: string, signal?: AbortSignal) {
+    const raw = window.prompt("切成几段？也可直接写切点（如 0:03, 0:07）", "2");
+    if (!raw || !raw.trim()) return;
+    const text = raw.trim();
+    const input = /[:,，、]/.test(text)
+        ? { nodeId, mode: "points" as const, points: text }
+        : { nodeId, mode: "equal" as const, parts: Number(text) };
+    if (input.mode === "equal" && (!Number.isFinite(input.parts) || input.parts < 2)) {
+        window.alert("段数要是不小于 2 的整数，或者直接写切点");
+        return;
+    }
+    void hostActions.nodeSplitAudio(input, signal);
+}
+
+/**
  * 音频节点的右键菜单项。
  *
  * 选择切法用 `prompt` 而不是自绘弹窗：这一步只需要一个数字或几个切点，
@@ -106,9 +127,6 @@ export function registerAudioSplitMenu(session: CanvasSession) {
                 if (!node || node.type !== CanvasNodeType.Audio) return items;
                 const resource = readNodeResource(node, "render", ctx.scope);
                 if (resource?.kind !== "audio" || !(resource.storageKey || resource.url)) return items;
-                const run = (input: { mode: "equal"; parts: number } | { mode: "points"; points: string }) => {
-                    void hostActions.nodeSplitAudio({ nodeId: target.nodeId, ...input }, resource.signal);
-                };
                 return [
                     {
                         id: "builtin:audio-split:equal",
@@ -123,7 +141,7 @@ export function registerAudioSplitMenu(session: CanvasSession) {
                                 window.alert("段数要是不小于 2 的整数");
                                 return;
                             }
-                            run({ mode: "equal", parts });
+                            void hostActions.nodeSplitAudio({ nodeId: target.nodeId, mode: "equal", parts }, resource.signal);
                         },
                     },
                     {
@@ -134,7 +152,7 @@ export function registerAudioSplitMenu(session: CanvasSession) {
                         run: () => {
                             const raw = window.prompt("在哪些时间点切？可写 3 / 0:03 / 0:03.5，多个用逗号隔开", "0:03, 0:07");
                             if (!raw || !raw.trim()) return;
-                            run({ mode: "points", points: raw });
+                            void hostActions.nodeSplitAudio({ nodeId: target.nodeId, mode: "points", points: raw }, resource.signal);
                         },
                     },
                     { id: "builtin:audio-split:separator", type: "separator" as const },
