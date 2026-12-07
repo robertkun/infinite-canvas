@@ -216,8 +216,22 @@ const VOICE_LOW_HZ = 300;
 const VOICE_HIGH_HZ = 3400;
 const ENV_FRAME_SEC = 0.01;
 const VOICE_LOCAL_WINDOW_SEC = 1.5;
+/**
+ * 活跃度平滑窗。**必须平滑**：人声字与字之间有 10~30ms 的小缝，逐帧比的话
+ * 那种缝的活跃度也能掉到 0.04，切在那里听起来就是「切在字中间」——
+ * 正是要避免的事。80ms 滑窗能把字缝抹平，而真正的换气停顿（200ms 以上）留得住。
+ */
+const VOICE_SMOOTH_SEC = 0.08;
 /** 活跃度低于本地峰值的这个比例，算「这一刻没在唱」。 */
-const VOICE_QUIET_RATIO = 0.28;
+const VOICE_PAUSE_RATIO = 0.15;
+/**
+ * 至少安静这么久才算「停顿」。
+ *
+ * 这是最要紧的一条：人声字与字之间的缝大约 0.1~0.2 秒，活跃度也掉到 0.04，
+ * 光看「多安静」会把那种缝隙当成停顿，切出来就是切在字中间。
+ * 真正的换气停顿一般在 0.4 秒以上。0.25 秒是两者的分界。
+ */
+const VOICE_MIN_PAUSE_SEC = 0.25;
 /**
  * 切点最多往前挪 1.2 秒、往后延 3 秒。
  *
@@ -302,6 +316,21 @@ export function voiceActivityProfile(buffer: AudioBuffer, from: number, to: numb
         }
         activity[f] = peak > 1e-6 ? env[f] / peak : 0;
     }
+    // 平滑掉字与字之间的缝隙（见 VOICE_SMOOTH_SEC）
+    const smooth = Math.max(1, Math.round(VOICE_SMOOTH_SEC / frameSec));
+    if (smooth > 1) {
+        const smoothed = new Float32Array(frames);
+        for (let f = 0; f < frames; f += 1) {
+            let sum = 0;
+            let count = 0;
+            for (let k = Math.max(0, f - smooth); k <= Math.min(frames - 1, f + smooth); k += 1) {
+                sum += activity[k];
+                count += 1;
+            }
+            smoothed[f] = sum / count;
+        }
+        return { from, frameSec, activity: smoothed };
+    }
     return { from, frameSec, activity };
 }
 
@@ -321,21 +350,45 @@ export function vocalPausePoint(buffer: AudioBuffer, target: number, back = SNAP
     const to = Math.min(buffer.duration, target + forward);
     if (to - from < ENV_FRAME_SEC * 2) return target;
     const { frameSec, activity } = voiceActivityProfile(buffer, from, to);
-    if (activity.length === 0) return target;
-    // 每秒钟的距离折算成多少活跃度罚分
+    const frames = activity.length;
+    if (frames === 0) return target;
+
+    // 第一步：找「够长的安静段」，切在段中点。这才是人声真的停了。
+    const minRun = Math.max(2, Math.round(VOICE_MIN_PAUSE_SEC / frameSec));
+    let best: { time: number; distance: number; activity: number } | null = null;
+    let start = -1;
+    for (let f = 0; f <= frames; f += 1) {
+        const quiet = f < frames && activity[f] <= VOICE_PAUSE_RATIO;
+        if (quiet && start < 0) start = f;
+        if (!quiet && start >= 0) {
+            const end = f;
+            if (end - start >= minRun) {
+                const center = (start + end - 1) / 2;
+                const time = from + center * frameSec;
+                let sum = 0;
+                for (let k = start; k < end; k += 1) sum += activity[k];
+                const score = { time, distance: Math.abs(time - target), activity: sum / (end - start) };
+                if (!best || score.distance < best.distance || (score.distance === best.distance && score.activity < best.activity)) best = score;
+            }
+            start = -1;
+        }
+    }
+    if (best) return Math.min(to, Math.max(from, best.time));
+
+    // 第二步：整段都在唱，没有够长的停顿 —— 退成「最安静且离目标最近」的一帧，
+    // 至少切在气最弱的地方，而不是随手一刀。
     const distancePenalty = 0.12;
-    let best = 0;
+    let bestFrame = 0;
     let bestScore = Number.POSITIVE_INFINITY;
-    for (let f = 0; f < activity.length; f += 1) {
+    for (let f = 0; f < frames; f += 1) {
         const time = from + f * frameSec;
         const score = activity[f] + distancePenalty * Math.abs(time - target);
         if (score < bestScore) {
             bestScore = score;
-            best = f;
+            bestFrame = f;
         }
     }
-    const point = from + best * frameSec;
-    return Math.min(to, Math.max(from, point));
+    return Math.min(to, Math.max(from, from + bestFrame * frameSec));
 }
 
 /**

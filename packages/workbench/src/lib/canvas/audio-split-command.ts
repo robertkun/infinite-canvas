@@ -103,7 +103,7 @@ export function registerAudioSplitCommand(session: CanvasSession) {
  * 这样工具栏只要一颗按钮，不必先让用户选「你要哪种切法」。
  */
 export function askAndSplitAudio(nodeId: string, signal?: AbortSignal) {
-    const raw = window.prompt("每段多少秒？会在人声停顿处收尾（也可直接写切点，如 0:03, 0:07）", "5");
+    const raw = window.prompt("每段多少秒？会尽量切在人声停顿处（也可直接写切点，如 0:03, 0:07）", "10");
     if (!raw || !raw.trim()) return;
     const text = raw.trim();
     const input = /[:,，、]/.test(text)
@@ -142,7 +142,7 @@ export function registerAudioSplitMenu(session: CanvasSession) {
                         title: "按固定时长切分音频…",
                         icon: createElement(SplitSquareVertical),
                         run: () => {
-                            const raw = window.prompt("每段多少秒？会在人声停顿处收尾", "5");
+                            const raw = window.prompt("每段多少秒？会尽量切在人声停顿处", "10");
                             if (!raw) return;
                             const seconds = Number(raw.trim());
                             if (!Number.isFinite(seconds) || seconds <= 0) {
