@@ -75,30 +75,29 @@ export default function CanvasPage() {
                         <h1 className="mt-3 text-3xl font-semibold">无限画布</h1>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                        {selectedIds.length ? (
-                            <>
-                                <Button variant="outline" disabled={!hydrated} onClick={() => void exportProjects(projects.filter((project) => selectedIds.includes(project.id)), `无限画布-${selectedIds.length}`)}>
-                                    <Download className="size-4" />导出选中
-                                </Button>
-                                <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(selectedIds)}>
-                                    删除选中
-                                </Button>
-                            </>
-                        ) : null}
-                        {projects.length ? (
-                            /* 删全部和「导入画布」只隔着一个按钮，还是一模一样的描边样式：
-                               手一滑就打开「删除 N 个画布」，再确认就全没了（真实踩过）。
-                               至少让它看起来是危险动作。 */
-                            <Button variant="outline" className="text-(--workbench-message-error)" disabled={!hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
-                                删除全部
-                            </Button>
-                        ) : null}
+                        {/* 这两个按钮**一直占着位置**（没选中就是灰的）。
+                            以前是「有选中才渲染」，于是勾第一个复选框时整行往右挤一下，
+                            鼠标还停在原地 —— 想点「删除选中」的人正好点到「删除全部」，
+                            12 个画布就是这么没的。 */}
+                        <Button variant="outline" disabled={!hydrated || !selectedIds.length} onClick={() => void exportProjects(projects.filter((project) => selectedIds.includes(project.id)), `无限画布-${selectedIds.length}`)}>
+                            <Download className="size-4" />导出选中
+                        </Button>
+                        <Button variant="outline" disabled={!hydrated || !selectedIds.length} onClick={() => setDeleteIds(selectedIds)}>
+                            删除选中
+                        </Button>
                         <Button variant="outline" disabled={!hydrated} onClick={() => inputRef.current?.click()}>
                             <FileUp className="size-4" />导入画布
                         </Button>
                         <Button disabled={!hydrated || creating} aria-busy={creating} onClick={createAndEnter}>
                             {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布
                         </Button>
+                        {projects.length ? (
+                            /* 挪到行尾、隔开两个普通按钮、红字：它和「删除选中」只差一个字，
+                                并排放就是在等一次误点。 */
+                            <Button variant="outline" className="ml-auto text-(--workbench-message-error)" disabled={!hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
+                                删除全部
+                            </Button>
+                        ) : null}
                     </div>
                 </header>
 

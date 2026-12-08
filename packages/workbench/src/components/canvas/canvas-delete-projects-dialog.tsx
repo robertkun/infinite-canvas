@@ -17,6 +17,9 @@ export function CanvasDeleteProjectsDialog() {
     // 全部删空之后画布列表就空了，用户第一反应会是「东西呢」。
     const totalProjects = useCanvasStore((state) => state.projects.length);
     const isEverything = ids.length > 0 && ids.length >= totalProjects;
+    // 全删时多要一次勾选。误点一次确认框不该等于「画布全没了」——
+    // 真实发生过：12 个画布点一下就没了（靠删除前的存档才捞回来）。
+    const [confirmedAll, setConfirmedAll] = useState(false);
     const deleting = ids.some((id) => deletions[id] === "pending");
     const failed = ids.some((id) => deletions[id] === "error");
     const opener = useRef<HTMLElement | null>(null);
@@ -24,6 +27,7 @@ export function CanvasDeleteProjectsDialog() {
     const [purgeFiles, setPurgeFiles] = useState(false);
     const close = () => {
         setPurgeFiles(false);
+        setConfirmedAll(false);
         setDeleteIds([]);
     };
     const confirm = async () => {
@@ -66,9 +70,17 @@ export function CanvasDeleteProjectsDialog() {
                             </span>
                         </span>
                     </label>
+                    {isEverything ? (
+                        <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+                            <input type="checkbox" className="mt-[3px] size-4 shrink-0 cursor-pointer accent-(--workbench-message-error)" checked={confirmedAll} onChange={(event) => setConfirmedAll(event.target.checked)} />
+                            <span className="text-(--workbench-message-error)">
+                                我确认删掉全部 {ids.length} 个画布
+                            </span>
+                        </label>
+                    ) : null}
                     <footer className="mt-3 flex justify-end gap-2">
                         <AlertDialog.Cancel asChild><Button variant="outline" aria-label={deleting || failed ? "关闭" : "取消"}>{deleting || failed ? "关 闭" : "取 消"}</Button></AlertDialog.Cancel>
-                        <Button variant="destructive" className="bg-(--workbench-message-error) enabled:text-white! hover:bg-(--workbench-message-error)" aria-label={failed ? "重试删除" : "删除"} aria-busy={deleting} disabled={deleting} onClick={confirm}>
+                        <Button variant="destructive" className="bg-(--workbench-message-error) enabled:text-white! hover:bg-(--workbench-message-error)" aria-label={failed ? "重试删除" : "删除"} aria-busy={deleting} disabled={deleting || (isEverything && !confirmedAll)} onClick={confirm}>
                             {deleting && <LoaderCircle aria-hidden className="size-4 animate-spin" />}{failed ? "重试删除" : "删 除"}
                         </Button>
                     </footer>
