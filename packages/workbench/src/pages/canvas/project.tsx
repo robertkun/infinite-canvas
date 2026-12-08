@@ -121,6 +121,22 @@ export default function CanvasPage() {
         setOpened({ project: restored, session, reloadVersion });
         return () => { unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
     }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion]);
+    // 生成途中刷新页面 = 在途请求连同任务记账一起没了，卡片只能标成「生成已中断」。
+    // 这里加一道离开确认：有节点还在 loading 就拦一下，别让人手一抖把整批生成扔掉。
+    // 判定放在事件里现算，不订阅 store —— 省得每次节点变化都重挂监听。
+    useEffect(() => {
+        const onBeforeUnload = (event: BeforeUnloadEvent) => {
+            const project = useCanvasStore.getState().projects.find((item) => item.id === projectId);
+            const running = project?.nodes.some((node) =>
+                node.metadata?.status === "loading" || !!node.metadata?.tasks?.length);
+            if (!running) return;
+            event.preventDefault();
+            // 老浏览器只认 returnValue 有值；现代浏览器忽略文案，但仍会弹确认框
+            event.returnValue = "";
+        };
+        window.addEventListener("beforeunload", onBeforeUnload);
+        return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    }, [projectId]);
     if (deletionStatus) return (
         <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">
             <p role="status">{deletionStatus === "pending" ? "正在删除画布…" : "画布尚未删除完成，请重试。"}</p>
