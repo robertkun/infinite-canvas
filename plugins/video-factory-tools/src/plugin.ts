@@ -1,6 +1,7 @@
 import { contribute, definePlugin } from "@infinite-canvas/plugin-sdk";
 import { menus, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { imageTaskRecoveryMenu } from "./menus";
+import { whiteRefMenu } from "./white-refs";
 import { setup } from "./setup";
 import {
   assetTool,
@@ -37,5 +38,6 @@ export default definePlugin({
     contribute(nodeTools, { id: "video-factory-tools:outfit-ref", value: outfitRefTool }),
     contribute(nodeTools, { id: "video-factory-tools:pose-ref", value: poseRefTool }),
     contribute(menus, { id: "video-factory-tools:image-task-recovery", value: imageTaskRecoveryMenu }),
+    contribute(menus, { id: "video-factory-tools:white-refs", value: whiteRefMenu }),
   ],
 });
