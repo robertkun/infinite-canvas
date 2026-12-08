@@ -13,6 +13,10 @@ export function CanvasDeleteProjectsDialog() {
     const removeSelectedIds = useCanvasUiStore((state) => state.removeSelectedProjectIds);
     const { deleteProjects } = useCanvasProjectActions(`delete-projects:${JSON.stringify(ids)}`);
     const deletions = useCanvasStore((state) => state.projectDeletions);
+    // 「删的正好是全部」和「删几个」不是同一件事，对话框得说实话：
+    // 全部删空之后画布列表就空了，用户第一反应会是「东西呢」。
+    const totalProjects = useCanvasStore((state) => state.projects.length);
+    const isEverything = ids.length > 0 && ids.length >= totalProjects;
     const deleting = ids.some((id) => deletions[id] === "pending");
     const failed = ids.some((id) => deletions[id] === "error");
     const opener = useRef<HTMLElement | null>(null);
@@ -43,7 +47,15 @@ export function CanvasDeleteProjectsDialog() {
                     </button>
                     <AlertDialog.Title className="mb-2 pr-8 text-base font-semibold leading-6">删除画布？</AlertDialog.Title>
                     <AlertDialog.Description className="text-sm text-stone-500">
-                        {failed ? "部分画布尚未删除完成，请重试。" : `将删除 ${ids.length} 个画布，节点、连线和聊天记录也会一起移除。正在进行的聊天将停止。`}
+                        {failed
+                            ? "部分画布尚未删除完成，请重试。"
+                            : isEverything
+                                ? `这会删掉全部 ${ids.length} 个画布（一个不剩），节点、连线和聊天记录也会一起移除。正在进行的聊天将停止。`
+                                : `将删除 ${ids.length} 个画布，节点、连线和聊天记录也会一起移除。正在进行的聊天将停止。`}
+                        <span className="mt-2 block text-xs">
+                            删除前会在工作区留一份存档（<code>.trash-deleted/projects/</code>），删错了可以用
+                            {" "}<code>python3 scripts/canvas_trash.py restore &lt;key&gt;</code> 原样还原。
+                        </span>
                     </AlertDialog.Description>
                     <label className="mt-4 flex cursor-pointer items-start gap-2 text-sm">
                         <input type="checkbox" className="mt-[3px] size-4 shrink-0 cursor-pointer accent-(--workbench-message-error)" checked={purgeFiles} onChange={(event) => setPurgeFiles(event.target.checked)} />

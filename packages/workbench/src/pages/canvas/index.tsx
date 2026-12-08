@@ -86,7 +86,10 @@ export default function CanvasPage() {
                             </>
                         ) : null}
                         {projects.length ? (
-                            <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
+                            /* 删全部和「导入画布」只隔着一个按钮，还是一模一样的描边样式：
+                               手一滑就打开「删除 N 个画布」，再确认就全没了（真实踩过）。
+                               至少让它看起来是危险动作。 */
+                            <Button variant="outline" className="text-(--workbench-message-error)" disabled={!hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
                                 删除全部
                             </Button>
                         ) : null}

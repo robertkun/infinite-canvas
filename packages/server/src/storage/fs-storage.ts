@@ -328,11 +328,33 @@ export class FsStorage {
             } else if (current && (current.value === null || (deletion.expectedDocument !== undefined && !isDeepStrictEqual(deletion.expectedDocument, current.value)))) {
                 return current;
             }
+            // 先存一份原件再叠墓碑。`replace` 会把同名文件直接改写成
+            // `{key, value: null, deletedAt}` —— 叠完节点、连线和提示词就从
+            // 磁盘上消失了，没有回收站，没有任何回头路。
+            if (current?.value) await this.archiveDeleted("projects", key, current.value);
             const record = await this.replace("projects", { key, value: null, deletedAt: deletion.deletedAt ?? new Date().toISOString() }, clientId);
             // 默认只删画布记录，原件留在磁盘上；用户勾了「同时删除本地文件」才动它们。
             if (deletion.purgeFiles && current?.value) await this.purgeProjectAssets(key, current.value, clientId);
             return record;
         });
+    }
+
+    /**
+     * 删之前把整份内容写进 `.trash-deleted/<集合>/<时间戳>/<key>.json`。
+     *
+     * 只为了「删错了还能捞回来」：真实发生过一次 46 个画布在 4 秒内被批量删掉，
+     * 墓碑一盖，内容就再也找不回来了。
+     * 存档失败绝不能挡住删除本身 —— 所以整段吞异常，只留一条日志。
+     */
+    private async archiveDeleted(collection: string, key: string, value: unknown) {
+        try {
+            const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+            const directory = this.pathOf(`.trash-deleted/${collection}/${stamp}`);
+            await mkdir(directory, { recursive: true });
+            await writeFile(path.join(directory, `${key}.json`), JSON.stringify(value, null, 2), "utf8");
+        } catch (error) {
+            logger.warn("删除前存档失败（不影响删除本身）", { collection, key, error });
+        }
     }
 
     /**
