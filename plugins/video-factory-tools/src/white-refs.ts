@@ -23,14 +23,27 @@ function metaOf(node: { metadata?: unknown }): Record<string, unknown> {
   return (node.metadata || {}) as Record<string, unknown>;
 }
 
+/**
+ * 能挂白模的节点：带 manjuWhite、且**自己不是白模**。
+ *
+ * 后半个条件不能省：控制台现在会在「上画布」阶段就把白模建好，
+ * 那些节点自己也带 `manjuWhite`（为了方便重做时按名字找回）。少了这个判断，
+ * 插件会把白模当成新的目标，再给每个白模铺一张白模——实测画布上
+ * 7 张变成 14 张，一层套一层。
+ */
+function isWhiteTarget(node: { type?: string; metadata?: unknown }): boolean {
+  if (node.type !== "image") return false;
+  const meta = metaOf(node);
+  if (String(meta.vfWhiteFor || "").trim()) return false;
+  return Boolean(String(meta.manjuWhite || "").trim());
+}
+
 export async function importWhiteRefs(
   canvas: PluginCanvas,
   opts: { auto?: boolean } = {},
 ): Promise<void> {
   const nodes = canvas.getNodes();
-  const targets = nodes.filter(
-    (node) => node.type === "image" && String(metaOf(node).manjuWhite || "").trim(),
-  );
+  const targets = nodes.filter(isWhiteTarget);
   if (!targets.length) {
     if (!opts.auto) {
       toast("这个画布上没有复刻白模记录：先在导演卡上点「复刻」，再把项目上画布", "info");
@@ -138,9 +151,7 @@ export function bindWhiteAutoImport(canvas: PluginCanvas): void {
   const run = () => {
     if (autoBusy) return;
     const nodes = canvas.getNodes();
-    const targets = nodes.filter(
-      (node) => node.type === "image" && String(metaOf(node).manjuWhite || "").trim(),
-    );
+    const targets = nodes.filter(isWhiteTarget);
     if (!targets.length) return;
     const done = new Set(
       nodes.map((node) => String(metaOf(node).vfWhiteFor || "")).filter(Boolean),
