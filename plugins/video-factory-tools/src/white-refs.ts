@@ -23,13 +23,18 @@ function metaOf(node: { metadata?: unknown }): Record<string, unknown> {
   return (node.metadata || {}) as Record<string, unknown>;
 }
 
-export async function importWhiteRefs(canvas: PluginCanvas): Promise<void> {
+export async function importWhiteRefs(
+  canvas: PluginCanvas,
+  opts: { auto?: boolean } = {},
+): Promise<void> {
   const nodes = canvas.getNodes();
   const targets = nodes.filter(
     (node) => node.type === "image" && String(metaOf(node).manjuWhite || "").trim(),
   );
   if (!targets.length) {
-    toast("这个画布上没有复刻白模记录：先在导演卡上点「复刻」，再把项目上画布", "info");
+    if (!opts.auto) {
+      toast("这个画布上没有复刻白模记录：先在导演卡上点「复刻」，再把项目上画布", "info");
+    }
     return;
   }
   // 已经导过的同一镜不要重复铺：会用 vfWhiteFor 指着它服务的那个节点
@@ -38,7 +43,7 @@ export async function importWhiteRefs(canvas: PluginCanvas): Promise<void> {
   );
   const pending = targets.filter((node) => !done.has(node.id));
   if (!pending.length) {
-    toast(`${targets.length} 镜的白模都已经挂好了`, "info");
+    if (!opts.auto) toast(`${targets.length} 镜的白模都已经挂好了`, "info");
     return;
   }
 
@@ -116,11 +121,47 @@ export async function importWhiteRefs(canvas: PluginCanvas): Promise<void> {
   }
 }
 
+let autoBound = new WeakSet<object>();
+let autoBusy = false;
+
+/**
+ * 画布一打开就把白模挂上。
+ *
+ * 之前只能靠菜单里手点一下，而「一键生成」是打开画布直接点生成的——
+ * 那时候参考图还没接上，出来的图当然没有白模约束。这里在挂载后自己看一遍，
+ * 有「带 manjuWhite 但还没 vfWhiteFor」的节点就补，已经挂过的不动。
+ */
+export function bindWhiteAutoImport(canvas: PluginCanvas): void {
+  const key = canvas as unknown as object;
+  if (autoBound.has(key)) return;
+  autoBound.add(key);
+  const run = () => {
+    if (autoBusy) return;
+    const nodes = canvas.getNodes();
+    const targets = nodes.filter(
+      (node) => node.type === "image" && String(metaOf(node).manjuWhite || "").trim(),
+    );
+    if (!targets.length) return;
+    const done = new Set(
+      nodes.map((node) => String(metaOf(node).vfWhiteFor || "")).filter(Boolean),
+    );
+    if (!targets.some((node) => !done.has(node.id))) return;
+    autoBusy = true;
+    void importWhiteRefs(canvas, { auto: true }).finally(() => {
+      autoBusy = false;
+    });
+  };
+  // 节点是分批灌进 store 的：早点看一眼，晚点再看一眼
+  setTimeout(run, 1500);
+  setTimeout(run, 5000);
+}
+
 export const whiteRefMenu: PluginMenu = {
   id: "video-factory-tools:white-refs",
   // 工具栏 + 扩展菜单两处都能点到：这个动作是「整张画布一次干完」，不是节点级操作
   locations: ["canvas.toolbar", "canvas.extensions"],
   transform({ canvas, items }) {
+    bindWhiteAutoImport(canvas);
     const hasWhite = canvas
       .getNodes()
       .some((node) => String(metaOf(node).manjuWhite || "").trim());
