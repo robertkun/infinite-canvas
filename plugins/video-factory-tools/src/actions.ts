@@ -643,9 +643,22 @@ function segmentCount(job: JobStatus): number {
   return Array.isArray(job.result_segments) ? job.result_segments.length : 0;
 }
 
-function looksCancelled(error: unknown): boolean {
+function looksCancelled(error: unknown, signal?: AbortSignal): boolean {
+  // 插件卸载 / 切画布时 scope 会 abort，这时 fetch 报的不一定是 AbortError
+  if (signal?.aborted) return true;
   const text = String((error as Error)?.message || error || "");
   return /插件已停用|PLUGIN_INACTIVE|Abort/i.test(text);
+}
+
+/**
+ * 连接断掉时报的是 `TypeError: Failed to fetch`，不是 `AbortError`。
+ *
+ * 页面跳转、插件重载、任务台重启都会这样。它和「任务真的失败」是两件事：
+ * 任务在任务台那边照样跑，打断的只是这一次轮询。
+ */
+function looksNetworkDrop(error: unknown): boolean {
+  const text = String((error as Error)?.message || error || "");
+  return /Failed to fetch|NetworkError|Load failed|network request failed|net::ERR/i.test(text);
 }
 
 /**
@@ -773,11 +786,36 @@ export async function deepDecompose(ctx: CanvasNodeContext) {
       /* ignore */
     }
   } catch (error) {
-    if (looksCancelled(error)) {
+    if (looksCancelled(error, ctx.scope.signal)) {
       // 页面刷新 / 插件重载导致写回被取消：任务还在任务台跑，刷新后会由 resume 自动接回
       toast("页面刷新打断了写回，任务仍在后台继续；结果跑完会自动写回画布", "info");
       bridgeLog("warn", "全片拆解写回被取消（页面刷新或插件重载）", { jobId, path });
       return;
+    }
+    if (jobId && looksNetworkDrop(error)) {
+      // 连接断了不等于任务失败：先问一句任务台还在不在跑。
+      // 只有「问到了、任务确实还活着」才压掉失败卡片；问不到就照实报失败，
+      // 不把「连不上任务台」也伪装成「在后台继续」。
+      const alive = await fetchJob(jobId);
+      if (alive && alive.status === "ready") {
+        bridgeLog("warn", "全片拆解连接中断，任务其实已跑完，直接写回", { jobId, path });
+        try {
+          await withAttachLock(() =>
+            attachDecomposeResult(ctx, alive, loadingId, { skipExisting: !force }),
+          );
+          await ctx.updateMetadata({ vfDeepAttachedJobId: String(alive.id || jobId) } as any);
+          toast("连接断了一下，任务其实已经跑完，结果已写回画布", "info");
+          return;
+        } catch {
+          toast("结果已经跑完，但写回时连接又断了；刷新页面会自动接回", "info");
+          return;
+        }
+      }
+      if (alive && alive.status === "running") {
+        bridgeLog("warn", "全片拆解连接中断，任务仍在任务台后台继续", { jobId, path });
+        toast("连接断了一下，任务还在任务台后台跑；跑完会自动写回，刷新也不会丢", "info");
+        return;
+      }
     }
     const details = `全片拆解失败：${(error as Error)?.message || error}\n\n（完整堆栈见浏览器控制台 [video-factory-tools]）`;
     try {
