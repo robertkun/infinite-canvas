@@ -11,7 +11,7 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { CanvasAssetInput } from "@infinite-canvas/plugin-sdk";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
-import { getImagePreviewRevision, loadImagePreview, subscribeImagePreviews } from "@workbench/services/image-storage";
+import { getImagePreviewRevision, loadImagePreview, loadVideoPreview, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { assetCoverUrl, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { toCanvasAssetInput } from "@workbench/lib/asset-utils";
 import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderPath } from "@workbench/lib/asset-folders";
@@ -102,7 +102,13 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const assets = useAssetStore((state) => state.assets);
     const folders = useAssetStore((state) => state.folders);
-    useEffect(() => { for (const asset of assets) if (asset.kind === "image") void loadImagePreview(asset.data.storageKey); }, [assets]);
+    useEffect(() => {
+        for (const asset of assets) {
+            if (asset.kind === "image") void loadImagePreview(asset.data.storageKey);
+            // 视频封面同资产页：不补建就只有标题看不出画面。
+            else if (asset.kind === "video") void loadVideoPreview(asset.data.storageKey);
+        }
+    }, [assets]);
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState("all");
     const [folder, setFolder] = useState<string>(allAssetsFolderId);

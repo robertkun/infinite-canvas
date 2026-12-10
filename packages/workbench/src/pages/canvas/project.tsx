@@ -34,7 +34,7 @@ import { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import type { CanvasAssetInput, CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { executeCommand } from "@workbench/lib/plugins/commands";
-import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
+import { registerChangedCanvasAssets, useCanvasAssetRegistration } from "@workbench/lib/canvas/register-canvas-asset";
 import { builtinPlugin, pluginRegistry, workspaceBinding } from "@workbench/lib/plugins/registry";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
@@ -264,6 +264,8 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         return () => window.clearTimeout(timer);
     }, [session]);
     useLayoutEffect(() => registerCanvasNodeCreation(session), [session]);
+    // 画布文档里只要有新媒体就自动进资产库（插件直接写节点的也算），并按项目名归到自己的文件夹。
+    useCanvasAssetRegistration(session, currentProject?.title ?? project.title);
     useLayoutEffect(() => registerCanvasClipboard(session, (available) => { hasCanvasClipboard.current = available; }), [session]);
     useLayoutEffect(() => session.on("document.committed", () => {
         const currentSnapshot = session.getSnapshot();

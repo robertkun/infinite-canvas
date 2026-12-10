@@ -10,6 +10,7 @@ import { hailuoScripts } from "./hailuo.js";
 import { xaiScripts } from "./xai.js";
 import { grok2apiScripts } from "./grok2api.js";
 import { muVideoScripts } from "./mu-video.js";
+import { metasoScripts } from "./metaso.js";
 import { mediaScripts } from "./media.js";
 import type { CallScript } from "@infinite-canvas/shared/models";
 
@@ -27,5 +28,6 @@ export const builtinCallScripts: CallScript[] = [
     ...xaiScripts,
     ...grok2apiScripts,
     ...muVideoScripts,
+    ...metasoScripts,
     ...mediaScripts,
 ];

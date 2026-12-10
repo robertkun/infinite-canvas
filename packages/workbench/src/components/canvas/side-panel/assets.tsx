@@ -14,7 +14,7 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { toCanvasAssetInput } from "@workbench/lib/asset-utils";
 import { runPluginCallback } from "@workbench/lib/plugins/runtime";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
-import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
+import { getImagePreviewRevision, loadImagePreview, loadVideoPreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderPath } from "@workbench/lib/asset-folders";
@@ -42,8 +42,9 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
         return query ? roots.filter((folder) => folder.name.toLowerCase().includes(query)) : roots;
     }, [folders, folderId, query]);
     const filtered = useMemo(() => {
+        // 同资产页：根视图要直接列素材，只显示一张文件夹卡片等于让人以为库是空的。
         const source = folderId === allAssetsFolderId
-            ? (query ? assets : [])
+            ? assets
             : assets.filter((asset) => assetFolderId(asset, folders) === folderId);
         return source.filter((asset) => !query || asset.title.toLowerCase().includes(query));
     }, [assets, folders, folderId, query]);
@@ -140,8 +141,12 @@ function AssetCard({ asset, onInsert, onRemove }: { asset: Asset; onInsert: () =
 function AssetCover({ asset }: { asset: Asset }) {
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const [failed, setFailed] = useState<string>();
-    const storageKey = asset.kind === "image" ? asset.data.storageKey : undefined;
-    useEffect(() => { if (asset.kind === "image") void loadImagePreview(storageKey); }, [asset.kind, storageKey]);
+    const storageKey = asset.kind === "text" ? undefined : asset.data.storageKey;
+    useEffect(() => {
+        if (asset.kind === "image") void loadImagePreview(storageKey);
+        // 视频封面是「原视频抽一帧」的缓存：插件直写的片段视频没有 coverUrl，不抽就只剩一个图标。
+        else if (asset.kind === "video") void loadVideoPreview(storageKey);
+    }, [asset.kind, storageKey]);
     if (asset.kind === "text") return <div className="size-full overflow-hidden whitespace-pre-wrap break-words p-2.5 text-[11px] leading-snug opacity-80">{asset.data.content}</div>;
     const Icon = asset.kind === "video" ? Video : asset.kind === "audio" ? Music2 : ImageIcon;
     const preview = asset.coverUrl || previewUrlFor(storageKey);

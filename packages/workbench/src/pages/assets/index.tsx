@@ -16,8 +16,10 @@ import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { MediaPlayer } from "@workbench/components/media-player";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { formatBytes } from "@workbench/lib/image-utils";
-import { getImagePreviewRevision, loadImagePreview, readImageBlob, subscribeImagePreviews } from "@workbench/services/image-storage";
+import { getImagePreviewRevision, loadImagePreview, loadVideoPreview, readImageBlob, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { assetCoverUrl, flushAssetWrites, useAssetStore, type Asset, type AssetFolder, type AssetKind } from "@workbench/stores/use-asset-store";
+import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { fileCanvasAssetsIntoProjects } from "@workbench/lib/canvas/register-canvas-asset";
 import { exportAssets, importAssetPackage } from "./asset-transfer";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
@@ -52,7 +54,26 @@ export default function AssetsPage() {
         downloads.current = controller;
         return () => { controller.abort(); if (downloads.current === controller) downloads.current = null; };
     }, []);
-    useEffect(() => { for (const asset of assets) if (asset.kind === "image") void loadImagePreview(asset.data.storageKey); }, [assets]);
+    useEffect(() => {
+        for (const asset of assets) {
+            if (asset.kind === "image") void loadImagePreview(asset.data.storageKey);
+            // 视频封面是「原视频抽一帧」的缓存：不主动补建，列表上就只有一片「暂无封面」。
+            else if (asset.kind === "video") void loadVideoPreview(asset.data.storageKey);
+        }
+    }, [assets]);
+    // 画布生成的资产以前全堆在「默认素材」，一屏看下来只能靠标题猜是哪个项目的。
+    // 画布 store 已经把每个项目的节点都读进来了，这里按项目名归一次档（只动还在默认文件夹的）。
+    // 每次进页面只跑一遍：跑完之后没有「还在默认文件夹」的画布资产，再跑就是空转。
+    const canvasProjects = useCanvasStore((state) => state.projects);
+    const canvasHydrated = useCanvasStore((state) => state.hydrated);
+    const filedCanvasAssets = useRef(false);
+    useEffect(() => {
+        if (!canvasHydrated || filedCanvasAssets.current) return;
+        filedCanvasAssets.current = true;
+        void fileCanvasAssetsIntoProjects(canvasProjects)
+            .then((moved) => { if (moved) toast.success(`已把 ${moved} 个画布资产按项目归类到文件夹`, workbenchMessageOptions.success); })
+            .catch((error: unknown) => console.error("[assets] 归类画布资产", error));
+    }, [canvasHydrated, canvasProjects]);
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState<AssetKind | "all" | "folder">("all");
     const [sort, setSort] = useState<AssetSort>("newest");
@@ -95,8 +116,11 @@ export default function AssetsPage() {
     const filteredAssets = useMemo(() => {
         const query = keyword.trim().toLowerCase();
         const folderOnly = kindFilter === "folder";
+        // 「全部资产」根视图必须把素材一起列出来。以前这里写的是 `query ? validAssets : []`：
+        // 没有搜索词就返回空数组，于是根视图只剩一张「默认素材」文件夹卡片，用户对着一个
+        // 装了 300 多条的库看到的是「空的」，会以为画布生成的资产根本没进库。
         const source = currentFolder === allAssetsFolderId
-            ? (query ? validAssets : [])
+            ? validAssets
             : validAssets.filter((asset) => assetFolderId(asset, folders) === currentFolder);
         return (folderOnly ? [] : source)
             .filter((asset) => kindFilter === "all" || asset.kind === kindFilter)

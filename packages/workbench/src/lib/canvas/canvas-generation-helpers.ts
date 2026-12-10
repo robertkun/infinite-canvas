@@ -114,6 +114,15 @@ export function resetInterruptedGeneration(nodes: CanvasNodeData[], projectId: s
     }
     return current.map<CanvasNodeData>((node) => {
         if (node.metadata?.status !== "loading" || activeNodes.has(node.id)) return node;
+        // 外部进程正在出这张图（导演台的一键生成：它没有画布自己的任务记账，
+        // 但确实还在跑，出好一张就往存储里写一张）。别当成「刷新导致中断」——
+        // 否则画布一打开就把节点全改成失败，用户还以为图没了。
+        // 带上时间戳是为了防呆：外部进程也可能半路死掉，超过 15 分钟就不再认它是活的，
+        // 让它回到「生成已中断」，不然节点会永远转圈、页面也关不掉。
+        if (node.metadata?.externalGeneration === true) {
+            const startedAt = Number(node.metadata.externalGenerationAt || 0);
+            if (!startedAt || Date.now() - startedAt < 15 * 60 * 1000) return node;
+        }
         const hasResult = (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) && hasNodeMedia(node);
         return {
             ...node, metadata: {

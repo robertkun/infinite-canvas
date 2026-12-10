@@ -12,6 +12,9 @@ const lastImageUrl = "https://cdn.example/last.png";
 const videoUrl = "https://cdn.example/result.mp4";
 const audioUrl = "https://cdn.example/audio.mp3";
 const imageData = "data:image/png;base64,AA==";
+// 画布里的本机资产：脚本收到的是这种 asset://（不是 http），
+// 秘塔不认，必须脚本自己转 base64。
+const assetUrl = "asset://images/local-frame";
 const videoData = "data:video/mp4;base64,AA==";
 const audioData = "data:audio/wav;base64,AA==";
 const imageBlob = new Blob(["image"], { type: "image/png" });
@@ -116,7 +119,7 @@ async function checkCase(script: CallScript, sample: Case) {
                     return source === videoUrl ? videoBlob : source === audioUrl ? audioBlob : imageBlob;
                 },
                 toDataUrl: async (source: string) => {
-                    assert.ok([imageUrl, lastImageUrl, imageData, "blob:image", "blob:video", "blob:audio"].includes(source), "未知素材输入");
+                    assert.ok([imageUrl, lastImageUrl, imageData, "blob:image", "blob:video", "blob:audio", assetUrl].includes(source), "未知素材输入");
                     return source === "blob:video" ? videoData : source === "blob:audio" ? audioData : imageData;
                 },
                 toPublicUrl: async (source: string) => {
@@ -804,6 +807,41 @@ const videoFixtures: VideoFixture[] = [
         failed: { status: "failed", is_final: true, error: "内容审核未通过" },
         completed: { status: "completed", is_final: true, output_url: videoUrl },
     },
+    {
+        id: "metaso-video",
+        create: {
+            name: "秘塔 V2：首尾帧、720p 映射成 768P、H3 音轨开关",
+            input: { model: "MiniMax-H3", images: [imageUrl, lastImageUrl] },
+            steps: [{
+                method: "post", url: root + "/api/minimax/v2/video_generation", headers: bearer,
+                data: {
+                    model: "MiniMax-H3",
+                    content: [
+                        { type: "text", text: "测试提示词" },
+                        { type: "image_url", image_url: { url: imageUrl }, role: "first_frame" },
+                        { type: "image_url", image_url: { url: lastImageUrl }, role: "last_frame" },
+                    ],
+                    // 画布给 720p，秘塔只认 768P（字母必须大写）
+                    resolution: "768P",
+                    duration: 6,
+                    ratio: "adaptive",
+                    // H3 默认带音轨，画布开关要如实传下去
+                    generate_audio: true,
+                },
+                response: { task_id: "task-1" },
+            }],
+            result: { id: "task-1" },
+        },
+        query: { method: "get", url: root + "/api/minimax/v2/query/video_generation/task-1", headers: bearer },
+        // 单任务查询包在 { task: {...} } 里，状态值和其它渠道不一样（processing 也是进行中）
+        pending: [
+            { task: { id: "task-1", status: "queued" } },
+            { task: { id: "task-1", status: "running" } },
+            { task: { id: "task-1", status: "processing" } },
+        ],
+        failed: { task: { id: "task-1", status: "failed", error: { code: "invalid_parameter", message: "模拟服务错误" } } },
+        completed: { task: { id: "task-1", status: "succeeded", content: { url: videoUrl }, usage: { total_seconds: 6 } } },
+    },
 ];
 
 for (const video of videoFixtures) {
@@ -836,6 +874,73 @@ for (const video of videoFixtures) {
         ],
     });
 }
+
+// 秘塔：分辨率与时长都要夹到它认的枚举里，夹错了整批视频会在提交阶段 400。
+const metaso = fixtures.find((fixture) => fixture.id === "metaso-video")!;
+const metasoCreate = metaso.cases[0].steps[0];
+const metasoBase = metasoCreate.data as Record<string, unknown>;
+const withFrames = { images: [imageUrl, lastImageUrl] };
+for (const sample of [
+    {
+        name: "1080p 原样提交，时长夹到 30 秒上限",
+        input: { ...withFrames, model: "MiniMax-H3", options: { resolution: "1080p", seconds: "60" } },
+        data: { resolution: "1080p", duration: 30 },
+    },
+    {
+        name: "2K 时长夹到 15 秒",
+        input: { ...withFrames, model: "MiniMax-H3", options: { resolution: "2K", seconds: "30" } },
+        data: { resolution: "2K", duration: 15 },
+    },
+    {
+        name: "不认识的档位回落 768P，不足 4 秒补到 4",
+        input: { ...withFrames, model: "MiniMax-H3", options: { resolution: "4k", seconds: "2" } },
+        data: { resolution: "768P", duration: 4 },
+    },
+]) {
+    metaso.cases.push({
+        name: sample.name,
+        input: sample.input,
+        steps: [{ ...metasoCreate, data: { ...metasoBase, ...sample.data } }],
+        result: { id: "task-1" },
+    });
+}
+// 有参考视频时：图片一律降级成参考图（首尾帧不能和视频混用），21:9 原样透传。
+metaso.cases.push({
+    name: "参考视频模式：图片降级为参考图",
+    input: { model: "MiniMax-H3", images: [imageUrl], videos: [videoUrl], options: { mode: "reference", ratio: "21:9" } },
+    steps: [{
+        ...metasoCreate,
+        data: {
+            ...metasoBase,
+            content: [
+                { type: "text", text: "测试提示词" },
+                { type: "image_url", image_url: { url: imageUrl }, role: "reference_image" },
+                { type: "video_url", video_url: { url: videoUrl }, role: "reference_video" },
+            ],
+            ratio: "21:9",
+        },
+    }],
+    result: { id: "task-1" },
+});
+
+// 本机资产（asset://）必须转 base64，不能原样发给秘塔：
+// 它只认公网 HTTP(S)、data URI、mm_file://，收到 asset:// 直接
+// `image_url.url must be a public http(s) URL (2013)`（用户实测报过）。
+metaso.cases.push({
+    name: "本机资产转 base64，不原样发 asset://",
+    input: { model: "MiniMax-H3", images: [assetUrl] },
+    steps: [{
+        ...metasoCreate,
+        data: {
+            ...metasoBase,
+            content: [
+                { type: "text", text: "测试提示词" },
+                { type: "image_url", image_url: { url: imageData }, role: "first_frame" },
+            ],
+        },
+    }],
+    result: { id: "task-1" },
+});
 
 // media 协议：按手上有什么素材切模式，时长夹到 4~15 秒。
 const media = fixtures.find((fixture) => fixture.id === "media-video")!;

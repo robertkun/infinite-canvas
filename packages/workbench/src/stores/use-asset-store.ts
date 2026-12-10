@@ -33,10 +33,12 @@ type AssetStore = {
     replaceAssets: (assets: Asset[], synced?: boolean) => Promise<void>;
 };
 
-// 图片使用用户封面或已有缓存预览，其他素材保留其封面。
+// 图片用用户封面或已有缓存预览，其他素材保留其封面。
 export function assetCoverUrl(asset: Asset) {
     if (asset.kind === "text") return undefined;
-    return asset.kind === "image" ? asset.coverUrl || previewUrlFor(asset.data.storageKey) : asset.coverUrl;
+    // 视频/音频也能回落：previewUrlFor 读的是「原文件抽一帧」的缓存（见 loadVideoPreview），
+    // 插件直写的片段视频压根没有 coverUrl，不回落卡片上就只剩「暂无封面」，用户分不清是哪个视频。
+    return asset.coverUrl || previewUrlFor(asset.data.storageKey);
 }
 
 let lastLocalAssets: Asset[] = [];
@@ -96,19 +98,42 @@ export function registerMediaAsset(input: MediaAssetInput): Promise<string | nul
     return task;
 }
 
-async function registerMediaAssetOnce(input: MediaAssetInput): Promise<string | null> {
-    if (!useAssetStore.getState().hydrated) {
-        await new Promise<void>((resolve) => {
-            if (useAssetStore.getState().hydrated || useAssetStore.getState().loadError) { resolve(); return; }
-            const unsubscribe = useAssetStore.subscribe((state) => {
-                if (!state.hydrated && !state.loadError) return;
-                unsubscribe();
-                resolve();
-            });
-            if (useAssetStore.getState().hydrated || useAssetStore.getState().loadError) { unsubscribe(); resolve(); }
+/** 等资产库读盘完成。没读完就写会撞 assertAssetsLoaded。 */
+async function waitForAssetStore() {
+    if (useAssetStore.getState().hydrated) return true;
+    await new Promise<void>((resolve) => {
+        if (useAssetStore.getState().hydrated || useAssetStore.getState().loadError) { resolve(); return; }
+        const unsubscribe = useAssetStore.subscribe((state) => {
+            if (!state.hydrated && !state.loadError) return;
+            unsubscribe();
+            resolve();
         });
-    }
-    if (!useAssetStore.getState().hydrated) return null;
+        if (useAssetStore.getState().hydrated || useAssetStore.getState().loadError) { unsubscribe(); resolve(); }
+    });
+    return useAssetStore.getState().hydrated;
+}
+
+const ensuringFolders = new Map<string, Promise<string | undefined>>();
+
+/** 按名字取或建一个根文件夹（画布按项目名归类资产用）。同名的并发请求只建一个。 */
+export function ensureAssetFolder(name: string): Promise<string | undefined> {
+    const trimmed = name.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!trimmed) return Promise.resolve(undefined);
+    const pending = ensuringFolders.get(trimmed);
+    if (pending) return pending;
+    const task = (async () => {
+        if (!await waitForAssetStore()) return undefined;
+        const store = useAssetStore.getState();
+        const existing = store.folders.find((folder) => folder.parentId === null && folder.name === trimmed);
+        if (existing) return existing.id;
+        try { return store.addFolder(trimmed, null); } catch { return undefined; }
+    })().finally(() => { ensuringFolders.delete(trimmed); });
+    ensuringFolders.set(trimmed, task);
+    return task;
+}
+
+async function registerMediaAssetOnce(input: MediaAssetInput): Promise<string | null> {
+    if (!await waitForAssetStore()) return null;
     const existing = useAssetStore.getState().assets.find((asset) => sameMediaAsset(asset, input));
     if (existing) return existing.id;
     const common = {
