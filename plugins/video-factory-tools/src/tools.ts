@@ -16,6 +16,7 @@ import {
 import { debugState, dbg, formatError, logError } from "./log";
 import { pickAndAddReference, type SourceKey } from "./reference-gallery";
 import { toast } from "./toast";
+import { splitVideoAction } from "./video-split";
 
 type Run = (ctx: CanvasNodeContext) => void | Promise<void>;
 
@@ -93,6 +94,7 @@ export const desubTool = videoTool("desub", "去除字幕", "去字幕", desubti
 export const audioTool = videoTool("audio", "提取音轨", "提取音频", extractAudio);
 export const motionTool = videoTool("motion", "提取动作白模", "动作提取", motionExtract);
 export const captureFrameTool = videoTool("frame", "截取当前帧", "选帧", captureFrame);
+export const splitTool = videoTool("split", "按固定时长分段（默认 30 秒一段）", "分段", splitVideoAction);
 export const downloadTool = videoTool("download", "下载视频", "下载", downloadVideo);
 export const fullscreenTool = videoTool("fullscreen", "全屏播放", "全屏", fullscreenVideo);
 export const assetTool = videoTool("asset", "加入我的资产", "资产", saveAsset);
