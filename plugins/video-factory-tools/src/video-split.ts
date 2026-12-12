@@ -96,7 +96,15 @@ export async function splitVideoNode(ctx: CanvasNodeContext, seconds: number): P
   const parts: SplitPart[] = Array.isArray(data.parts) ? data.parts : [];
   if (!parts.length) throw new Error("没切出片段");
 
-  const base = String(ctx.node.title || "视频").replace(/\s+\d+(?:\.\d+)?s?[–-]\d+(?:\.\d+)?s?$/, "");
+  // 原节点标题通常带着扩展名（`白蛇初遇.mp4`）。直接往后拼时间码，扩展名就跑到中间去了
+  // ——`白蛇初遇.mp4 0.0-30.0s`，看着像另一个格式的文件。所以先把扩展名剥下来，
+  // 拼完时间码再放回最后：`白蛇初遇 0.0-30.0s.mp4`。
+  const rawTitle = String(ctx.node.title || "视频");
+  const extMatch = /\.(mp4|mov|m4v|webm|mkv|avi|flv)$/i.exec(rawTitle.trim());
+  const ext = extMatch ? extMatch[1].toLowerCase() : "mp4";
+  const base = rawTitle
+    .replace(/\.(mp4|mov|m4v|webm|mkv|avi|flv)$/i, "")
+    .replace(/\s+\d+(?:\.\d+)?s?[–-]\d+(?:\.\d+)?s?$/, "");
   const width = Number(ctx.node.width) || 220;
   const height = Number(ctx.node.height) || 300;
   const naturalWidth = Number(metaOf(ctx.node).naturalWidth) || undefined;
@@ -127,7 +135,7 @@ export async function splitVideoNode(ctx: CanvasNodeContext, seconds: number): P
       node: {
         id,
         type: "video",
-        title: `${base} ${part.start.toFixed(1)}-${part.end.toFixed(1)}s`,
+        title: `${base} ${part.start.toFixed(1)}-${part.end.toFixed(1)}s.${ext}`,
         position: { x, y },
         width,
         height,
