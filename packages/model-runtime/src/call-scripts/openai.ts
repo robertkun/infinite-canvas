@@ -65,7 +65,7 @@ if (images.length) {
         url: utils.http.url("/images/edits"),
         headers: { Authorization: "Bearer " + apiKey },
         data: form,
-        timeout: 600000,
+        timeout: 60000,
     });
 } else {
     data = await utils.request({
@@ -73,7 +73,7 @@ if (images.length) {
         url: utils.http.url("/images/generations"),
         headers: { Authorization: "Bearer " + apiKey },
         data: fields,
-        timeout: 600000,
+        timeout: 60000,
     });
 }
 if (data.error || (data.code !== undefined && data.code !== 0)) {
@@ -184,10 +184,12 @@ if (images.length && !attachments.length) {
     let data;
     try {
         // 这条预算要装两件事：把参考图传上去（实测 3MB 要 27 秒）＋ 模型出图（常见 60~90 秒）。
-        // 原来只给 120 秒，等于上传完只剩 90 秒，网络稍差就自己撞超时。
-        data = await utils.request({ method: "post", url: utils.http.url("/images/edits"), headers: auth, data: form, timeout: 240000 });
+        // 用户口径是「图片最长等待 60 秒，之后中断」——所以这里和生图请求统一 60 秒。
+        // 代价要说清楚：参考图偏大时，上传就吃掉一半预算，剩下的时间只够模型出一张快的图；
+        // 真撞了超时会明确提示「上游 60 秒没有响应，已中止」，不会静默转圈。
+        data = await utils.request({ method: "post", url: utils.http.url("/images/edits"), headers: auth, data: form, timeout: 60000 });
     } catch (error) {
-        throw friendly(error, 240);
+        throw friendly(error, 60);
     }
     if (data?.error || (data?.code !== undefined && data.code !== 0)) {
         const detail = typeof data.error === "string" ? data.error : data.error?.message || data.message;
@@ -244,7 +246,7 @@ done = await utils.poll(
     { intervalMs: 2500, timeoutMs: 120000 },
 );
 } catch (error) {
-    throw friendly(error, 120);
+    throw friendly(error, 60);
 }
 const urls = (done.data || []).map((item) => (typeof item === "string" ? item : item && item.url)).filter(Boolean);
 if (!urls.length && done.result_url) urls.push(done.result_url);
@@ -538,7 +540,7 @@ const results = await Promise.all(
             method: "post",
             url: utils.http.url("/chat/completions"),
             headers: { Authorization: "Bearer " + apiKey },
-            timeout: 600000,
+            timeout: 60000,
             data: {
                 model,
                 messages: [
@@ -628,7 +630,7 @@ const results = await Promise.all(
             method: "post",
             url: utils.http.url("/responses"),
             headers: { Authorization: "Bearer " + apiKey },
-            timeout: 600000,
+            timeout: 60000,
             data: {
                 model,
                 input: [
